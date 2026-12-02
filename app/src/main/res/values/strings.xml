@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Zotify</string>
+    <string name="downloads_channel">Downloads</string>
+    <string name="downloads_channel_description">Progress while songs download to your phone</string>
+</resources>
