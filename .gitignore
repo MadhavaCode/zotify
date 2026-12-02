@@ -1,0 +1,17 @@
+# Gradle and build output
+.gradle/
+build/
+.kotlin/
+*.apk
+*.aab
+
+# Machine-specific
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Private notes and settings for Claude Code (personal setup lives there)
+CLAUDE.md
+CLAUDE.local.md
+.claude/
