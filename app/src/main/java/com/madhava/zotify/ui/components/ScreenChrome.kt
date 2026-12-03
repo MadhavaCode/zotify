@@ -144,3 +144,48 @@ fun TopCornerButton(
     }
 }
 
+/** The room between the screen's edges and what's on it, the same on every page. */
+val ScreenGutter = 24.dp
+
+/**
+ * A page's large title, with an optional line below (like a song count) and an optional
+ * [trailing] item (like the account button) level with the title, at the right edge.
+ */
+@Composable
+fun LargeTitle(
+    title: String,
+    subtitle: String?,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Column(modifier.padding(start = ScreenGutter, end = ScreenGutter, top = 28.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.displayMedium,
+                color = ZColors.TextPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            trailing?.invoke()
+        }
+        if (subtitle != null) {
+            // "100+ songs" → "12 results": the new line fades up in place of the old.
+            AnimatedContent(
+                targetState = subtitle,
+                transitionSpec = {
+                    (fadeIn(Motion.fadeIn(220)) + slideInVertically(Motion.settle(IntOffset.VisibilityThreshold)) { it / 3 }) togetherWith
+                        fadeOut(Motion.fadeOut(100)) using SizeTransform(clip = false)
+                },
+                contentAlignment = Alignment.CenterStart,
+                label = "titleSubtitle",
+            ) { text ->
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ZColors.TextSecondary,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+    }
+}
