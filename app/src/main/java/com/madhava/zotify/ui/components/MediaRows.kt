@@ -111,3 +111,43 @@ fun MediaRow(
     }
 }
 
+/** An album as a square cover with its name and artist (or year) below. */
+@Composable
+fun AlbumTile(
+    album: Album,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showYear: Boolean = false,
+) {
+    Column(
+        modifier = modifier.pressable(onClick = onClick, pressedScale = 0.96f),
+    ) {
+        CoverArt(
+            coverArtId = album.coverArtId,
+            size = Dp.Unspecified,
+            corner = 10.dp,
+            pixelSize = CoverSize.LARGE,
+            placeholder = R.drawable.ic_album,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f),
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = album.name,
+            style = MaterialTheme.typography.titleSmall,
+            color = ZColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = if (showYear) listOfNotNull(album.year?.toString(), songCount(album.songCount)).joinToString(" · ") else album.artist,
+            style = MaterialTheme.typography.bodySmall,
+            color = ZColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
