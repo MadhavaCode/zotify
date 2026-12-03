@@ -40,3 +40,80 @@ data class SectionState<T>(
     val pageFailed: Boolean = false,
 )
 
+/**
+ * One list in the library. Loads the first time it's shown. With a [pageSize] it loads
+ * page by page as you scroll; otherwise all at once.
+ */
+class SectionLoader<T>(
+    private val scope: CoroutineScope,
+    private val pageSize: Int?,
+    private val showError: (AppError) -> Unit,
+    /** After a load: the items put right (e.g. playlist counts), or null if they're right. */
+    private val check: (suspend (List<T>) -> List<T>?)? = null,
+    private val fetch: suspend (offset: Int) -> List<T>,
+) {
+    var state by mutableStateOf(SectionState<T>())
+        private set
+
+    private var job: Job? = null
+
+    fun ensureLoaded() {
+        if (!state.loaded && !state.loading && state.error == null) load(reset = true)
+    }
+
+    fun refresh() {
+        state = state.copy(refreshing = true)
+        load(reset = true)
+    }
+
+    fun retry() {
+        state = state.copy(error = null)
+        load(reset = true)
+    }
+
+    /** Fetches it again in the background, keeping what's on screen meanwhile. */
+    fun reload() {
+        if (state.loaded) load(reset = true)
+    }
+
+    fun loadMore() {
+        val s = state
+        if (pageSize == null || !s.loaded || s.loadingMore || s.endReached || s.pageFailed || job?.isActive == true) return
+        load(reset = false)
+    }
+
+    private fun load(reset: Boolean) {
+        job?.cancel()
+        val offset = if (reset) 0 else state.items.size
+        state = when {
+            !reset -> state.copy(loadingMore = true)
+            state.refreshing -> state
+            else -> state.copy(loading = true, error = null)
+        }
+        job = scope.launch {
+            try {
+                val page = fetch(offset)
+                state = state.copy(
+                    items = if (reset) page else state.items + page,
+                    loaded = true,
+                    loading = false,
+                    refreshing = false,
+                    loadingMore = false,
+                    endReached = pageSize == null || page.size < pageSize,
+                    error = null,
+                    pageFailed = false,
+                )
+                if (reset) check?.invoke(page)?.let { state = state.copy(items = it) }
+            } catch (e: AppErrorException) {
+                state = if (state.items.isEmpty()) {
+                    state.copy(loading = false, refreshing = false, loadingMore = false, error = e.error)
+                } else {
+                    // Keep what's on screen; just say what went wrong.
+                    showError(e.error)
+                    state.copy(loading = false, refreshing = false, loadingMore = false, pageFailed = !reset)
+                }
+            }
+        }
+    }
+}
+
