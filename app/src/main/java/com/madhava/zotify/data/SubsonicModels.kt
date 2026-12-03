@@ -76,3 +76,39 @@ class ArtistsDto(val index: List<ArtistIndexDto> = emptyList())
 @Serializable
 class ArtistIndexDto(val artist: List<ArtistDto> = emptyList())
 
+@Serializable
+class ArtistDto(
+    val id: String,
+    val name: String? = null,
+    val coverArt: String? = null,
+    val albumCount: Int? = null,
+    val album: List<AlbumDto> = emptyList(),
+)
+
+@Serializable
+class GenresDto(val genre: List<GenreDto> = emptyList())
+
+@Serializable
+class GenreDto(
+    val value: String? = null,
+    val songCount: Int? = null,
+    val albumCount: Int? = null,
+)
+
+@Serializable
+class SongDto(
+    val id: String,
+    val title: String? = null,
+    val artist: String? = null,
+    val displayArtist: String? = null,
+    val artistId: String? = null,
+    val album: String? = null,
+    val albumId: String? = null,
+    val coverArt: String? = null,
+    val duration: Int? = null,
+    val track: Int? = null,
+    val discNumber: Int? = null,
+    /** When it was starred (ISO 8601), if it is. */
+    val starred: String? = null,
+)
+
