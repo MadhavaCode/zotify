@@ -1,0 +1,5 @@
+<resources>
+    <color name="zotify_black">#FF08080A</color>
+    <!-- The black behind the icon. -->
+    <color name="zotify_icon_black">#FF000000</color>
+</resources>
