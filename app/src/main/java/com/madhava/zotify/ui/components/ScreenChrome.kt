@@ -108,3 +108,39 @@ fun CompactTopBar(title: String, visible: Boolean) {
     }
 }
 
+/** The round back button that floats at the top left of a page. */
+@Composable
+fun BackButton(onBack: () -> Unit, modifier: Modifier = Modifier) {
+    TopCornerButton(
+        icon = R.drawable.ic_arrow_back,
+        contentDescription = "Back",
+        onClick = onBack,
+        modifier = modifier.padding(start = 8.dp),
+    )
+}
+
+/** A round button floating in a top corner of a page, like [BackButton] (e.g. a page's ⋯ menu). */
+@Composable
+fun TopCornerButton(
+    @DrawableRes icon: Int,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier
+            .statusBarsPadding()
+            .padding(top = 4.dp)
+            .clip(CircleShape)
+            .background(ZColors.Black.copy(alpha = 0.45f)),
+    ) {
+        IconCircleButton(
+            icon = icon,
+            contentDescription = contentDescription,
+            onClick = onClick,
+            size = 44.dp,
+            iconSize = 24.dp,
+        )
+    }
+}
+
