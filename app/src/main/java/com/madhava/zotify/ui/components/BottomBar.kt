@@ -70,3 +70,66 @@ fun BottomBar(current: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifi
     }
 }
 
+@Composable
+private fun TabItem(
+    label: String,
+    @DrawableRes icon: Int,
+    @DrawableRes selectedIcon: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val color by animateColorAsState(
+        if (selected) ZColors.TextPrimary else ZColors.TextSecondary,
+        Motion.fadeIn(220),
+        label = "tabColor",
+    )
+    // The outlined icon melts into the filled one, and the icon gives a little squash-and-spring
+    // as its tab is picked (not when the screen first appears).
+    val fill = remember { Animatable(if (selected) 1f else 0f) }
+    val pop = remember { Animatable(1f) }
+    var first by remember { mutableStateOf(true) }
+    LaunchedEffect(selected) {
+        if (first) {
+            first = false
+            return@LaunchedEffect
+        }
+        launch { fill.animateTo(if (selected) 1f else 0f, Motion.fadeIn(220)) }
+        if (selected) {
+            pop.animateTo(0.84f, tween(70, easing = Motion.Emphasized))
+            pop.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 520f))
+        }
+    }
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .semantics { this.selected = selected }
+            .pressable(onClick = onClick, pressedScale = 0.9f, haptic = HapticFeedbackType.ContextClick, role = Role.Tab),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            Modifier
+                .size(27.dp)
+                .graphicsLayer {
+                    scaleX = pop.value
+                    scaleY = pop.value
+                },
+        ) {
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - fill.value },
+            )
+            Icon(
+                painter = painterResource(selectedIcon),
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = fill.value },
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = color)
+    }
+}
