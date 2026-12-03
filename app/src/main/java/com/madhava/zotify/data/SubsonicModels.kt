@@ -53,3 +53,26 @@ class PlaylistDto(
     val entry: List<SongDto> = emptyList(),
 )
 
+@Serializable
+class AlbumListDto(val album: List<AlbumDto> = emptyList())
+
+@Serializable
+class AlbumDto(
+    val id: String,
+    val name: String? = null,
+    val artist: String? = null,
+    val displayArtist: String? = null,
+    val artistId: String? = null,
+    val coverArt: String? = null,
+    val songCount: Int? = null,
+    val duration: Int? = null,
+    val year: Int? = null,
+    val song: List<SongDto> = emptyList(),
+)
+
+@Serializable
+class ArtistsDto(val index: List<ArtistIndexDto> = emptyList())
+
+@Serializable
+class ArtistIndexDto(val artist: List<ArtistDto> = emptyList())
+
