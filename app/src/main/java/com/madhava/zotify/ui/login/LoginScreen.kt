@@ -251,3 +251,40 @@ fun LoginScreen(viewModel: LoginViewModel) {
     }
 }
 
+/** The app icon: the Z on a black tile. */
+@Composable
+private fun LogoMark() {
+    val shape = RoundedCornerShape(percent = 24)
+    Box(
+        modifier = Modifier
+            .size(84.dp)
+            .clip(shape)
+            .background(ZColors.IconBlack)
+            .border(1.dp, ZColors.Hairline, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(R.drawable.zotify_mark_color),
+            contentDescription = "Zotify",
+            modifier = Modifier.size(54.dp),
+        )
+    }
+}
+
+@Composable
+private fun ErrorNote(message: String) {
+    Row(
+        modifier = Modifier
+            .padding(top = 14.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(ZColors.Error.copy(alpha = 0.10f))
+            .border(1.dp, ZColors.Error.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_error), contentDescription = null, tint = ZColors.Error, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(message, style = MaterialTheme.typography.bodyMedium, color = ZColors.TextPrimary)
+    }
+}
