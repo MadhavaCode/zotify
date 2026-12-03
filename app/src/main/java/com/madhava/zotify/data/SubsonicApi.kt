@@ -1,0 +1,102 @@
+package com.madhava.zotify.data
+
+import retrofit2.http.GET
+import retrofit2.http.Query
+import retrofit2.http.Tag
+
+/** Subsonic calls. Auth is added by [SubsonicInterceptor]. */
+interface SubsonicApi {
+    /** [credentials] lets the login screen test a login before it is saved. */
+    @GET("ping")
+    suspend fun ping(@Tag credentials: Credentials?): SubsonicEnvelope
+
+    /** [genre] limits the pick to one genre; null means the whole library. */
+    @GET("getRandomSongs")
+    suspend fun getRandomSongs(
+        @Query("size") size: Int,
+        @Query("genre") genre: String? = null,
+    ): SubsonicEnvelope
+
+    /** With an empty [query], Navidrome returns the whole library, page by page. */
+    @GET("search3")
+    suspend fun search3(
+        @Query("query") query: String,
+        @Query("songCount") songCount: Int,
+        @Query("songOffset") songOffset: Int,
+        @Query("artistCount") artistCount: Int = 0,
+        @Query("albumCount") albumCount: Int = 0,
+    ): SubsonicEnvelope
+
+    @GET("getPlaylists")
+    suspend fun getPlaylists(): SubsonicEnvelope
+
+    @GET("getPlaylist")
+    suspend fun getPlaylist(@Query("id") id: String): SubsonicEnvelope
+
+    /** Navidrome replies with the new playlist. */
+    @GET("createPlaylist")
+    suspend fun createPlaylist(
+        @Query("name") name: String,
+        @Query("songId") songIds: List<String>,
+    ): SubsonicEnvelope
+
+    /** Rename, add songs (by id) and/or remove songs (by position in the playlist). */
+    @GET("updatePlaylist")
+    suspend fun updatePlaylist(
+        @Query("playlistId") playlistId: String,
+        @Query("name") name: String? = null,
+        @Query("songIdToAdd") songIdsToAdd: List<String> = emptyList(),
+        @Query("songIndexToRemove") songIndexesToRemove: List<Int> = emptyList(),
+    ): SubsonicEnvelope
+
+    @GET("deletePlaylist")
+    suspend fun deletePlaylist(@Query("id") id: String): SubsonicEnvelope
+
+    @GET("getAlbumList2")
+    suspend fun getAlbumList2(
+        @Query("type") type: String,
+        @Query("size") size: Int,
+        @Query("offset") offset: Int,
+    ): SubsonicEnvelope
+
+    @GET("getAlbum")
+    suspend fun getAlbum(@Query("id") id: String): SubsonicEnvelope
+
+    @GET("getArtists")
+    suspend fun getArtists(): SubsonicEnvelope
+
+    @GET("getArtist")
+    suspend fun getArtist(@Query("id") id: String): SubsonicEnvelope
+
+    @GET("getGenres")
+    suspend fun getGenres(): SubsonicEnvelope
+
+    /**
+     * Tells Navidrome about a play: [submission] false means "playing now", true means it
+     * was listened to (counts as a play). [time] is when it started, in ms since 1970.
+     */
+    @GET("scrobble")
+    suspend fun scrobble(
+        @Query("id") id: String,
+        @Query("submission") submission: Boolean,
+        @Query("time") time: Long? = null,
+    ): SubsonicEnvelope
+
+    /** Adds a song to your favorites ("Liked Songs"). */
+    @GET("star")
+    suspend fun star(@Query("id") id: String): SubsonicEnvelope
+
+    @GET("unstar")
+    suspend fun unstar(@Query("id") id: String): SubsonicEnvelope
+
+    /** Everything you've starred (we use the songs). */
+    @GET("getStarred2")
+    suspend fun getStarred2(): SubsonicEnvelope
+
+    @GET("getSongsByGenre")
+    suspend fun getSongsByGenre(
+        @Query("genre") genre: String,
+        @Query("count") count: Int,
+        @Query("offset") offset: Int,
+    ): SubsonicEnvelope
+}
