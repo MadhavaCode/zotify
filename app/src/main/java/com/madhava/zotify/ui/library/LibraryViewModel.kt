@@ -117,3 +117,51 @@ class SectionLoader<T>(
     }
 }
 
+/** The Library tab: playlists, albums, artists and genres from the server. */
+class LibraryViewModel(
+    repository: MusicRepository,
+    playlistEditor: PlaylistEditor,
+    showError: (AppError) -> Unit,
+) : ViewModel() {
+    var section by mutableStateOf(LibrarySection.Playlists)
+        private set
+
+    val playlists = SectionLoader<Playlist>(
+        viewModelScope,
+        pageSize = null,
+        showError,
+        check = repository::checkPlaylistCounts,
+    ) { repository.playlists() }
+    val albums = SectionLoader<Album>(viewModelScope, pageSize = ALBUM_PAGE, showError) { offset ->
+        repository.albums(offset, ALBUM_PAGE)
+    }
+    val artists = SectionLoader<Artist>(viewModelScope, pageSize = null, showError) { repository.artists() }
+    val genres = SectionLoader<Genre>(viewModelScope, pageSize = null, showError) { repository.genres() }
+
+    /** What's typed in the Artists search: narrows the list of artists (all already loaded). */
+    val artistSearch = TextFieldState()
+
+    init {
+        playlists.ensureLoaded()
+        // A playlist was made or changed (here or from a song's menu): show it as it is now.
+        viewModelScope.launch {
+            playlistEditor.changes.collect { playlists.reload() }
+        }
+    }
+
+    fun select(section: LibrarySection) {
+        this.section = section
+        loader(section).ensureLoaded()
+    }
+
+    fun loader(section: LibrarySection): SectionLoader<*> = when (section) {
+        LibrarySection.Playlists -> playlists
+        LibrarySection.Albums -> albums
+        LibrarySection.Artists -> artists
+        LibrarySection.Genres -> genres
+    }
+
+    private companion object {
+        const val ALBUM_PAGE = 60
+    }
+}
