@@ -42,3 +42,26 @@ fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
     )
     .build()
 
+/**
+ * Items sent from the app to the service can lose their URI on the way, so the service
+ * rebuilds it from the media id.
+ */
+fun MediaItem.withStreamUri(): MediaItem = buildUpon()
+    .setUri(SubsonicUrls.stream(mediaId))
+    .setCustomCacheKey(cacheKey(mediaId))
+    .setTag(nextQueueKey())
+    .build()
+
+/**
+ * A number that stays with this queue item, even when the same song is queued twice or
+ * the item moves. The Up next list uses it to follow each row as it animates.
+ */
+val MediaItem.queueKey: Long
+    get() = localConfiguration?.tag as? Long ?: System.identityHashCode(this).toLong()
+
+private val queueKeys = AtomicLong()
+
+private fun nextQueueKey(): Long = queueKeys.incrementAndGet()
+
+val MediaMetadata.coverArtId: String? get() = extras?.getString(EXTRA_COVER_ART_ID)
+
