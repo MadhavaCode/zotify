@@ -70,3 +70,26 @@ fun PrimaryButton(
     )
 }
 
+/** A quieter pill: dark glass with a hairline edge. */
+@Composable
+fun SecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    @DrawableRes icon: Int? = null,
+    height: Dp = 44.dp,
+) {
+    PillButton(
+        text = text,
+        onClick = onClick,
+        modifier = modifier,
+        icon = icon,
+        loading = false,
+        enabled = true,
+        container = ZColors.Surface2,
+        content = ZColors.TextPrimary,
+        border = ZColors.Hairline,
+        height = height,
+    )
+}
+
