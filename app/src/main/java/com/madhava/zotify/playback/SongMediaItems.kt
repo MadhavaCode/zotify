@@ -65,3 +65,27 @@ private fun nextQueueKey(): Long = queueKeys.incrementAndGet()
 
 val MediaMetadata.coverArtId: String? get() = extras?.getString(EXTRA_COVER_ART_ID)
 
+/** The song a queue item was made from (used to save the queue). */
+fun MediaItem.toSong(): Song {
+    val metadata = mediaMetadata
+    val extras = metadata.extras
+    return Song(
+        id = mediaId,
+        title = metadata.title?.toString().orEmpty(),
+        artist = metadata.artist?.toString().orEmpty(),
+        album = metadata.albumTitle?.toString().orEmpty(),
+        coverArtId = extras?.getString(EXTRA_COVER_ART_ID),
+        durationSeconds = ((metadata.durationMs ?: 0L) / 1000L).toInt(),
+        albumId = extras?.getString(EXTRA_ALBUM_ID),
+        artistId = extras?.getString(EXTRA_ARTIST_ID),
+        track = extras?.getInt(EXTRA_TRACK)?.takeIf { it > 0 },
+    )
+}
+
+/**
+ * The name a song's audio is stored under, in the streaming cache and in Downloads alike, so
+ * playback finds a downloaded song by the same name it streams it under.
+ */
+fun songCacheKey(songId: String) = "song:$songId"
+
+private fun cacheKey(songId: String) = songCacheKey(songId)
