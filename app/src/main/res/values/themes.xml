@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.Zotify" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/zotify_black</item>
+        <item name="android:colorBackground">@color/zotify_black</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowSplashScreenBackground">@color/zotify_icon_black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+    </style>
+</resources>
