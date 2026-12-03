@@ -26,3 +26,30 @@ class SubsonicResponse(
     val starred2: Starred2Dto? = null,
 )
 
+@Serializable
+class SubsonicErrorDto(val code: Int, val message: String? = null)
+
+@Serializable
+class SongListDto(val song: List<SongDto> = emptyList())
+
+@Serializable
+class SearchResult3Dto(val song: List<SongDto> = emptyList())
+
+@Serializable
+class Starred2Dto(val song: List<SongDto> = emptyList())
+
+@Serializable
+class PlaylistsDto(val playlist: List<PlaylistDto> = emptyList())
+
+@Serializable
+class PlaylistDto(
+    val id: String,
+    val name: String? = null,
+    val songCount: Int? = null,
+    val duration: Int? = null,
+    val coverArt: String? = null,
+    val owner: String? = null,
+    val changed: String? = null,
+    val entry: List<SongDto> = emptyList(),
+)
+
