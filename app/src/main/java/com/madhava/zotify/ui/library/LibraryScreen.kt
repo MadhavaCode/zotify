@@ -1,0 +1,203 @@
+package com.madhava.zotify.ui.library
+
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.animation.core.VisibilityThreshold
+import com.madhava.zotify.ui.theme.Motion
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.res.painterResource
+import com.madhava.zotify.ui.components.ScreenGutter
+import com.madhava.zotify.ui.components.SearchField
+import com.madhava.zotify.ui.components.pressable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.madhava.zotify.R
+import com.madhava.zotify.data.Artist
+import com.madhava.zotify.downloads.DownloadWait
+import com.madhava.zotify.downloads.LocalDownloads
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.madhava.zotify.ui.components.AlbumTile
+import com.madhava.zotify.ui.components.AmbientGlow
+import com.madhava.zotify.ui.components.CompactTopBar
+import com.madhava.zotify.ui.components.ErrorView
+import com.madhava.zotify.ui.components.FilterPill
+import com.madhava.zotify.ui.components.GenreCard
+import com.madhava.zotify.ui.components.GridSkeletons
+import com.madhava.zotify.ui.components.LargeTitle
+import com.madhava.zotify.ui.components.LoadingMore
+import com.madhava.zotify.ui.components.MediaRow
+import com.madhava.zotify.ui.components.MessageView
+import com.madhava.zotify.ui.components.SongRowSkeletons
+import com.madhava.zotify.ui.components.StatusBarScrim
+import com.madhava.zotify.ui.components.songCount
+import com.madhava.zotify.ui.navigation.Route
+import com.madhava.zotify.ui.theme.LocalAccent
+import com.madhava.zotify.ui.theme.ZColors
+
+/** The Library tab: Playlists, Albums, Artists and Genres, picked with pills at the top. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LibraryScreen(
+    viewModel: LibraryViewModel,
+    onOpen: (Route) -> Unit,
+    onNewPlaylist: () -> Unit,
+    likedCount: Int,
+    onSignOut: () -> Unit,
+    bottomPadding: Dp,
+    scrollToTop: Int,
+) {
+    val section = viewModel.section
+    val loader = viewModel.loader(section)
+    val sectionState = loader.state
+    val gridState = rememberLazyGridState()
+
+    LaunchedEffect(scrollToTop) {
+        if (scrollToTop > 0) gridState.animateScrollToItem(0)
+    }
+    // Albums load page by page as you scroll.
+    LaunchedEffect(gridState, section) {
+        if (section != LibrarySection.Albums) return@LaunchedEffect
+        snapshotFlow {
+            val info = gridState.layoutInfo
+            (info.visibleItemsInfo.lastOrNull()?.index ?: 0) to info.totalItemsCount
+        }.collect { (last, total) ->
+            if (total > 0 && last >= total - 16) viewModel.albums.loadMore()
+        }
+    }
+    val collapsed by remember { derivedStateOf { gridState.firstVisibleItemIndex >= 2 } }
+    val artistQuery = viewModel.artistSearch.text.toString().trim()
+    // Scrolling the list puts the keyboard away.
+    val focus = LocalFocusManager.current
+    LaunchedEffect(gridState) {
+        snapshotFlow { gridState.isScrollInProgress }.collect { if (it) focus.clearFocus() }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(ZColors.Black)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+    ) {
+        AmbientGlow(
+            color = LocalAccent.current,
+            strength = 0.16f,
+            modifier = Modifier.fillMaxWidth().height(360.dp),
+        )
+
+        val refreshState = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = sectionState.refreshing,
+            onRefresh = loader::refresh,
+            state = refreshState,
+            modifier = Modifier.fillMaxSize(),
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = refreshState,
+                    isRefreshing = sectionState.refreshing,
+                    containerColor = ZColors.Surface3,
+                    color = ZColors.TextPrimary,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding(),
+                )
+            },
+        ) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                state = gridState,
+                contentPadding = PaddingValues(
+                    top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding(),
+                    // While typing, everything can still scroll up above the keyboard.
+                    bottom = maxOf(WindowInsets.ime.asPaddingValues().calculateBottomPadding() + 16.dp, bottomPadding),
+                ),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                fullWidth("title") {
+                    LargeTitle(title = "Library", subtitle = subtitleFor(viewModel, section, artistQuery).orEmpty())
+                }
+                fullWidth("pills") {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(start = ScreenGutter, end = ScreenGutter, top = 28.dp, bottom = 20.dp),
+                    ) {
+                        LibrarySection.entries.filter { it.shown }.forEach { entry ->
+                            FilterPill(
+                                text = entry.label,
+                                selected = entry == section,
+                                onClick = { viewModel.select(entry) },
+                            )
+                        }
+                    }
+                }
+                if (section == LibrarySection.Artists) {
+                    fullWidth("artistSearch") {
+                        SearchField(
+                            state = viewModel.artistSearch,
+                            placeholder = "Search artists",
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
+                    }
+                }
+                sectionContent(viewModel, section, artistQuery, onOpen, onNewPlaylist, likedCount, onSignOut)
+            }
+        }
+
+        StatusBarScrim()
+        CompactTopBar(title = "Library", visible = collapsed)
+    }
+}
+
