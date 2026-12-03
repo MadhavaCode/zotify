@@ -34,3 +34,42 @@ sealed class AppError(val title: String, val message: String) {
         }
 }
 
+/** Errors that mean the server can't be reached from here right now (as opposed to a problem with one song). */
+val AppError.isNoConnection: Boolean
+    get() = this == AppError.TailscaleOff || this == AppError.Offline || this == AppError.Unreachable || this == AppError.Timeout
+
+/** Carries an [AppError] through OkHttp, Retrofit and Media3 (which all expect IOExceptions). */
+class AppErrorException(val error: AppError) : IOException(error.title)
+
+fun subsonicError(code: Int, message: String?): AppError = when (code) {
+    40 -> AppError.WrongLogin
+    41 -> AppError.Server("This server doesn't support token login.")
+    50 -> AppError.Server("This account isn't allowed to do that.")
+    70 -> AppError.Server("Not found on the server.")
+    else -> AppError.Server(message ?: "Error $code")
+}
+
+/** Maps any exception (including ones wrapped by Media3) to what we tell the user. */
+fun Throwable.toAppError(): AppError {
+    var cause: Throwable? = this
+    while (cause != null) {
+        when (cause) {
+            is AppErrorException -> return cause.error
+            is UnknownServiceException ->
+                if (cause.message.orEmpty().contains("CLEARTEXT", ignoreCase = true)) return AppError.CleartextBlocked
+            is SocketTimeoutException -> return AppError.Timeout
+            is UnknownHostException, is ConnectException, is NoRouteToHostException -> return AppError.Unreachable
+            is HttpException -> return if (cause.code() == 404) AppError.NotAServer else AppError.Server("HTTP ${cause.code()}")
+            is SerializationException -> return AppError.NotAServer
+        }
+        cause = cause.cause
+    }
+    // Generic network failures that didn't match anything more specific.
+    var generic: Throwable? = this
+    while (generic != null) {
+        if (generic is InterruptedIOException) return AppError.Timeout
+        if (generic is SocketException) return AppError.Unreachable
+        generic = generic.cause
+    }
+    return AppError.Unknown(message ?: javaClass.simpleName)
+}
