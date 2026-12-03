@@ -63,3 +63,48 @@ fun AmbientGlow(color: Color, strength: Float, modifier: Modifier = Modifier) {
     )
 }
 
+/** Keeps scrolled content from showing behind the status bar icons. */
+@Composable
+fun StatusBarScrim() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 12.dp)
+            .background(Brush.verticalGradient(listOf(ZColors.Black.copy(alpha = 0.85f), Color.Transparent))),
+    )
+}
+
+/**
+ * A small title bar that fades in once the big title has scrolled away, its title rising
+ * into place as the big one leaves.
+ */
+@Composable
+fun CompactTopBar(title: String, visible: Boolean) {
+    AnimatedVisibility(visible = visible, enter = fadeIn(Motion.fadeIn(220)), exit = fadeOut(Motion.fadeOut(180))) {
+        Column(Modifier.fillMaxWidth().background(ZColors.Black.copy(alpha = 0.94f))) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .height(52.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = ZColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(horizontal = 64.dp)
+                        .animateEnterExit(
+                            enter = slideInVertically(Motion.settle(IntOffset.VisibilityThreshold)) { it / 2 } + fadeIn(Motion.fadeIn(260, delayMillis = 40)),
+                            exit = slideOutVertically(Motion.settle(IntOffset.VisibilityThreshold)) { it / 3 } + fadeOut(Motion.fadeOut(120)),
+                        ),
+                )
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(ZColors.Hairline))
+        }
+    }
+}
+
