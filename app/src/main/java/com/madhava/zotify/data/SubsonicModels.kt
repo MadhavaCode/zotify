@@ -137,3 +137,27 @@ data class Playlist(
     val changed: String?,
 )
 
+data class Album(
+    val id: String,
+    val name: String,
+    val artist: String,
+    val artistId: String?,
+    val coverArtId: String?,
+    val songCount: Int,
+    val durationSeconds: Int,
+    val year: Int?,
+)
+
+data class Artist(
+    val id: String,
+    val name: String,
+    val coverArtId: String?,
+    val albumCount: Int,
+)
+
+data class Genre(
+    val name: String,
+    val songCount: Int,
+    val albumCount: Int,
+)
+
