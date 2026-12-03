@@ -112,3 +112,28 @@ class SongDto(
     val starred: String? = null,
 )
 
+/** A song as the app uses it. Saved to disk for "resume where you left off". */
+@Serializable
+data class Song(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val coverArtId: String?,
+    val durationSeconds: Int,
+    val albumId: String? = null,
+    val artistId: String? = null,
+    val track: Int? = null,
+)
+
+data class Playlist(
+    val id: String,
+    val name: String,
+    val songCount: Int,
+    val durationSeconds: Int,
+    val coverArtId: String?,
+    val owner: String,
+    /** When it was last changed; its cover (a collage of its songs) changes with it. */
+    val changed: String?,
+)
+
