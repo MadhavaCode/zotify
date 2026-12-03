@@ -127,3 +127,71 @@ fun ShuffleButton(
     )
 }
 
+@Composable
+private fun PillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    @DrawableRes icon: Int?,
+    loading: Boolean,
+    enabled: Boolean,
+    container: Color,
+    content: Color,
+    border: Color,
+    height: Dp = 54.dp,
+    haptic: HapticFeedbackType = HapticFeedbackType.Confirm,
+) {
+    Box(
+        modifier = modifier
+            .height(height)
+            .pressable(
+                onClick = onClick,
+                enabled = enabled && !loading,
+                pressedScale = 0.97f,
+                haptic = haptic,
+            )
+            .clip(CircleShape)
+            .background(animateColorAsState(if (enabled) container else container.copy(alpha = 0.4f), Motion.fadeIn(200), label = "pill").value)
+            .border(1.dp, border, CircleShape)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = loading to text,
+            // The new label pops in as the old one fades; the pill eases to its new width.
+            transitionSpec = {
+                (fadeIn(Motion.fadeIn(220, delayMillis = 50)) + scaleIn(Motion.pop(), initialScale = 0.9f)) togetherWith
+                    fadeOut(Motion.fadeOut(110)) using SizeTransform(clip = false) { _, _ -> Motion.settle(IntSize.VisibilityThreshold) }
+            },
+            label = "buttonContent",
+        ) { (isLoading, label) ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        color = content,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                } else if (icon != null) {
+                    Icon(painterResource(icon), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                }
+                // Shrinks a little rather than cut off when the pill is narrow ("Shuffle on" next to Play).
+                val style = MaterialTheme.typography.labelLarge
+                Text(
+                    text = label,
+                    style = style,
+                    color = content,
+                    maxLines = 1,
+                    softWrap = false,
+                    autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = style.fontSize),
+                )
+            }
+        }
+    }
+}
+
