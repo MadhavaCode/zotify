@@ -161,3 +161,42 @@ data class Genre(
     val albumCount: Int,
 )
 
+fun SongDto.toSong() = Song(
+    id = id,
+    title = title?.takeIf { it.isNotBlank() } ?: "Untitled",
+    artist = (displayArtist ?: artist)?.takeIf { it.isNotBlank() } ?: "Unknown artist",
+    album = album.orEmpty(),
+    coverArtId = coverArt,
+    durationSeconds = duration ?: 0,
+    albumId = albumId,
+    artistId = artistId,
+    track = track?.takeIf { it > 0 },
+)
+
+fun PlaylistDto.toPlaylist() = Playlist(
+    id = id,
+    name = name?.takeIf { it.isNotBlank() } ?: "Untitled playlist",
+    songCount = songCount ?: entry.size,
+    durationSeconds = duration ?: 0,
+    coverArtId = coverArt,
+    owner = owner.orEmpty(),
+    changed = changed,
+)
+
+fun AlbumDto.toAlbum() = Album(
+    id = id,
+    name = name?.takeIf { it.isNotBlank() } ?: "Unknown album",
+    artist = (displayArtist ?: artist)?.takeIf { it.isNotBlank() } ?: "Unknown artist",
+    artistId = artistId,
+    coverArtId = coverArt,
+    songCount = songCount ?: song.size,
+    durationSeconds = duration ?: 0,
+    year = year?.takeIf { it > 0 },
+)
+
+fun ArtistDto.toArtist() = Artist(
+    id = id,
+    name = name?.takeIf { it.isNotBlank() } ?: "Unknown artist",
+    coverArtId = coverArt,
+    albumCount = albumCount ?: album.size,
+)
