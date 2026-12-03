@@ -306,3 +306,34 @@ fun HomeScreen(
     }
 }
 
+private fun subtitleFor(state: HomeUiState): String? {
+    if (state.loading || state.error != null) return null
+    val count = state.songs.size
+    if (count == 0) return null // The empty / no-results message says it already.
+    val plus = if (state.endReached) "" else "+"
+    return when {
+        state.songsQuery.isNotBlank() -> if (count == 1) "1 result" else "$count$plus results"
+        count == 1 -> "1 song"
+        else -> "$count$plus songs"
+    }
+}
+
+/** One row of albums on Home, scrolling sideways. */
+@Composable
+private fun AlbumShelfRow(shelf: AlbumShelf, onOpenAlbum: (String) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        SectionTitle(shelf.title)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = ScreenGutter),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            items(shelf.albums, key = { it.id }) { album ->
+                AlbumTile(
+                    album = album,
+                    onClick = { onOpenAlbum(album.id) },
+                    modifier = Modifier.width(148.dp),
+                )
+            }
+        }
+    }
+}
