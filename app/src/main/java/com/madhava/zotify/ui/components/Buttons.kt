@@ -93,3 +93,37 @@ fun SecondaryButton(
     )
 }
 
+/**
+ * Shuffle on/off. Off it's the white call-to-action pill (or, with [quiet], the dark glass
+ * pill used next to a Play button); on it glows in the artwork accent and reads
+ * "Shuffle on", so it's obvious at a glance.
+ */
+@Composable
+fun ShuffleButton(
+    on: Boolean,
+    loading: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    quiet: Boolean = false,
+) {
+    val accent = LocalAccent.current
+    // How "on" it looks, 0 to 1. The colors are mixed from it and the live accent, so the
+    // glow follows the accent in step with the rest of the app when the song changes.
+    val onness by animateFloatAsState(if (on) 1f else 0f, Motion.fadeIn(300), label = "shuffleOn")
+    val offContainer = if (quiet) ZColors.Surface2 else ZColors.TextPrimary
+    val offContent = if (quiet) ZColors.TextPrimary else ZColors.Black
+    val offBorder = if (quiet) ZColors.Hairline else Color.Transparent
+    PillButton(
+        text = if (on) "Shuffle on" else "Shuffle",
+        onClick = onClick,
+        modifier = modifier.semantics { stateDescription = if (on) "On" else "Off" },
+        icon = R.drawable.ic_shuffle,
+        loading = loading,
+        enabled = true,
+        container = lerp(offContainer, accent.copy(alpha = 0.16f), onness),
+        content = lerp(offContent, accent, onness),
+        border = lerp(offBorder, accent.copy(alpha = 0.55f), onness),
+        haptic = if (on) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
+    )
+}
+
