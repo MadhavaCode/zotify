@@ -151,3 +151,42 @@ fun AlbumTile(
     }
 }
 
+/** A genre as a colored card. Each genre always gets the same color. */
+@Composable
+fun GenreCard(name: String, songs: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val color = genreColor(name)
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = modifier
+            .height(100.dp)
+            .pressable(onClick = onClick, pressedScale = 0.96f)
+            .clip(shape)
+            .drawBehind {
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(color, Color(ColorUtils.blendARGB(color.toArgb(), 0xFF000000.toInt(), 0.45f))),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    ),
+                )
+            }
+            .border(1.dp, ZColors.Hairline, shape)
+            .padding(14.dp),
+    ) {
+        Text(
+            text = name,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            color = Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.TopStart),
+        )
+        Text(
+            text = songCount(songs),
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.78f),
+            modifier = Modifier.align(Alignment.BottomStart),
+        )
+    }
+}
+
