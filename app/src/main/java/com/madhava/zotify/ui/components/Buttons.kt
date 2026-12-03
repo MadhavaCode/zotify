@@ -195,3 +195,33 @@ private fun PillButton(
     }
 }
 
+/** A round icon button with a springy press. [filled] gives it a white circle (for play/pause). */
+@Composable
+fun IconCircleButton(
+    @DrawableRes icon: Int,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+    iconSize: Dp = 24.dp,
+    filled: Boolean = false,
+    enabled: Boolean = true,
+    tint: Color = if (filled) ZColors.Black else ZColors.TextPrimary,
+    haptic: HapticFeedbackType? = HapticFeedbackType.ContextClick,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .pressable(onClick = onClick, enabled = enabled, pressedScale = 0.86f, haptic = haptic)
+            .clip(CircleShape)
+            .background(if (filled) ZColors.TextPrimary else Color.Transparent),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = contentDescription,
+            tint = if (enabled) tint else tint.copy(alpha = 0.35f),
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
