@@ -218,3 +218,27 @@ fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
     }
 }
 
+/** A heading inside a list, like "Albums". */
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.headlineSmall,
+        color = ZColors.TextPrimary,
+        modifier = modifier.padding(start = ScreenGutter, end = ScreenGutter, top = 40.dp, bottom = 16.dp),
+    )
+}
+
+fun songCount(count: Int): String = if (count == 1) "1 song" else "$count songs"
+
+/** "1 hr 5 min" or "42 min" for a total length. */
+fun totalDuration(seconds: Int): String? {
+    if (seconds <= 0) return null
+    val hours = seconds / 3600
+    val minutes = (seconds % 3600) / 60
+    return when {
+        hours > 0 && minutes > 0 -> "$hours hr $minutes min"
+        hours > 0 -> "$hours hr"
+        else -> "${minutes.coerceAtLeast(1)} min"
+    }
+}
