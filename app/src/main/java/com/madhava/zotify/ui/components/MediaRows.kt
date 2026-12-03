@@ -190,3 +190,31 @@ fun GenreCard(name: String, songs: Int, onClick: () -> Unit, modifier: Modifier 
     }
 }
 
+/** A stable, rich color for a genre name. */
+fun genreColor(name: String): Color {
+    val hue = ((name.lowercase().hashCode().toLong() and 0xFFFFFFFFL) % 360L).toFloat()
+    return Color(ColorUtils.HSLToColor(floatArrayOf(hue, 0.58f, 0.42f)))
+}
+
+/** A pill-shaped filter, white when selected. */
+@Composable
+fun FilterPill(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val spec = tween<Color>(200)
+    val container by animateColorAsState(if (selected) ZColors.TextPrimary else ZColors.Surface2, spec, label = "pillBg")
+    val content by animateColorAsState(if (selected) ZColors.Black else ZColors.TextPrimary, spec, label = "pillFg")
+    val edge by animateColorAsState(if (selected) Color.Transparent else ZColors.Hairline, spec, label = "pillEdge")
+    Box(
+        modifier = modifier
+            .height(36.dp)
+            .semantics { this.selected = selected }
+            .pressable(onClick = onClick, pressedScale = 0.94f, role = Role.Tab)
+            .clip(CircleShape)
+            .background(container)
+            .border(1.dp, edge, CircleShape)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = MaterialTheme.typography.labelMedium, color = content)
+    }
+}
+
