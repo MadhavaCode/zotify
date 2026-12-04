@@ -497,3 +497,207 @@ private fun QueueButton(active: () -> Boolean, animate: () -> Boolean, onClick: 
     }
 }
 
+/** How far the cover moves and shrinks for Up next, worked out when it's measured. */
+private class MorphGeometry {
+    var coverShift = 0f
+    var coverScale = 1f
+}
+
+/** 0 before [from], 1 after [to], straight in between. */
+private fun phase(value: Float, from: Float, to: Float) = ((value - from) / (to - from)).coerceIn(0f, 1f)
+
+/**
+ * The top of the card: in the player, the big cover with the title, artist and heart below
+ * it; in Up next ([morph] = 1), the cover small in the corner with the title and heart
+ * beside it, and the list underneath.
+ *
+ * The choreography: the cover glides and shrinks into the corner (it's the one thing that
+ * travels). The big title and heart fade out early, lifting a touch; the small ones fade in
+ * at their own spot near the end, settling a touch; the list rises in once the cover has
+ * made way. Nothing slides across anything else. Everything is laid out once, at its final
+ * place, and only moved, scaled and faded while drawing, so the switch never re-measures.
+ * The area is the same height either way, so nothing below it moves.
+ */
+@Composable
+private fun MorphArea(
+    morph: () -> Float,
+    heartEntrance: () -> Float,
+    queueMode: () -> Boolean,
+    scrollTitle: () -> Boolean,
+    coverModifier: Modifier,
+    nowPlaying: NowPlaying,
+    state: PlayerState,
+    coverSize: Dp,
+    liked: Boolean,
+    onToggleLike: () -> Unit,
+    onToggleDownload: () -> Unit,
+    upNext: StateFlow<List<QueueEntry>>,
+    upNextActions: UpNextActions,
+) {
+    val accent = LocalAccent.current
+    val geometry = remember { MorphGeometry() }
+    // Which heart takes touches follows the side a frame later, so the first frame of
+    // opening has less to do (nothing can be tapped that quickly anyway).
+    var heartsAtQueue by remember { mutableStateOf(queueMode()) }
+    LaunchedEffect(Unit) {
+        snapshotFlow(queueMode).collect {
+            withFrameNanos { }
+            heartsAtQueue = it
+        }
+    }
+    val error = state.error?.title
+
+    Layout(
+        contents = listOf(
+            {
+                UpNextList(
+                    upNext = upNext,
+                    shuffle = state.shuffle,
+                    interactive = queueMode,
+                    onPlay = upNextActions.onPlay,
+                    onMove = upNextActions.onMove,
+                    onRemove = upNextActions.onRemove,
+                    onUndo = upNextActions.onUndo,
+                    modifier = Modifier.graphicsLayer {
+                        val m = morph()
+                        alpha = phase(m, 0.45f, 1f)
+                        translationY = (1f - phase(m, 0.3f, 1f)) * 20.dp.toPx()
+                    },
+                )
+            },
+            {
+                Box(
+                    Modifier.graphicsLayer {
+                        val m = morph()
+                        val scale = 1f + (geometry.coverScale - 1f) * m
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = -geometry.coverShift * m
+                        // Corners and glow as they look on screen: 20 dp big, 12 dp small (like the
+                        // mini player's cover, which becomes this one when the card opens from it).
+                        val radius = (20.dp.toPx() + (12.dp.toPx() - 20.dp.toPx()) * m) / scale
+                        shape = RoundedCornerShape(radius)
+                        clip = true
+                        shadowElevation = 20.dp.toPx() + (3.dp.toPx() - 20.dp.toPx()) * m
+                        ambientShadowColor = accent
+                        spotShadowColor = accent
+                    }
+                        // After the transform, so its touch area shrinks with the cover.
+                        .then(coverModifier),
+                ) {
+                    AnimatedContent(
+                        targetState = nowPlaying.coverArtId,
+                        transitionSpec = {
+                            (fadeIn(tween(SONG_CHANGE_MS)) + scaleIn(tween(SONG_CHANGE_MS), initialScale = 0.96f)) togetherWith
+                                fadeOut(tween(SONG_CHANGE_MS / 2))
+                        },
+                        label = "cardCover",
+                    ) { cover ->
+                        CoverArt(
+                            coverArtId = cover,
+                            size = coverSize,
+                            corner = 0.dp,
+                            pixelSize = CoverSize.LARGE,
+                            previewPixelSize = CoverSize.SMALL,
+                        )
+                    }
+                }
+            },
+            {
+                // The player's big title: fades out as the cover starts to move. (A long
+                // title stops scrolling while it's hidden, so it doesn't redraw for nothing.)
+                Box(Modifier.graphicsLayer { fadeAway(morph()) }) {
+                    TitleAndArtist(nowPlaying = nowPlaying, error = error, big = true, scroll = scrollTitle())
+                }
+            },
+            {
+                // Up next's title beside the small cover: fades in as the cover arrives.
+                Box(Modifier.graphicsLayer { fadeArrive(morph()) }) {
+                    TitleAndArtist(nowPlaying = nowPlaying, error = error, big = false, scroll = false)
+                }
+            },
+            {
+                LikeButton(
+                    liked = liked,
+                    onClick = onToggleLike,
+                    interactive = !heartsAtQueue,
+                    modifier = Modifier.graphicsLayer { fadeAway(morph()) },
+                )
+            },
+            {
+                LikeButton(
+                    liked = liked,
+                    onClick = onToggleLike,
+                    interactive = heartsAtQueue,
+                    modifier = Modifier.graphicsLayer {
+                        fadeArrive(morph())
+                        alpha *= heartEntrance()
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                    },
+                )
+            },
+            {
+                // Download, beside the player's heart (only in the player: Up next keeps its
+                // small title roomy).
+                SongDownloadButton(
+                    songId = nowPlaying.songId,
+                    onClick = onToggleDownload,
+                    interactive = !heartsAtQueue,
+                    modifier = Modifier.graphicsLayer { fadeAway(morph()) },
+                )
+            },
+        ),
+    ) { parts, constraints ->
+        val (list, cover, bigText, smallText, bigHeart) = parts
+        val smallHeart = parts[5]
+        val bigDownload = parts[6]
+        val width = constraints.maxWidth
+        val inset = UP_NEXT_ROW_INSET.roundToPx()
+        val coverPx = coverSize.roundToPx().coerceAtMost(width)
+        val small = UP_NEXT_COVER.roundToPx()
+        val gap = 24.dp.roundToPx()
+        val heartPx = 48.dp.roundToPx()
+        val heartRoom = 56.dp.roundToPx() // the heart (48) and a gap (8)
+        // The player's title also makes way for the download button, right beside the heart.
+        val bigButtonsRoom = heartRoom + heartPx
+        val smallTextX = small + UP_NEXT_TEXT_GAP.roundToPx()
+
+        val heart = Constraints.fixed(heartPx, heartPx)
+        val bigHeartPlaceable = bigHeart.first().measure(heart)
+        val smallHeartPlaceable = smallHeart.first().measure(heart)
+        val bigDownloadPlaceable = bigDownload.firstOrNull()?.measure(heart)
+        val bigTextWidth = (width - bigButtonsRoom).coerceAtLeast(0)
+        val bigTextPlaceable = bigText.first().measure(Constraints(minWidth = bigTextWidth, maxWidth = bigTextWidth))
+        val smallTextWidth = (width - smallTextX - heartRoom).coerceAtLeast(0)
+        val smallTextPlaceable = smallText.first().measure(Constraints(minWidth = smallTextWidth, maxWidth = smallTextWidth))
+        val bigTextHeight = bigTextPlaceable.height
+        val height = coverPx + gap + bigTextHeight
+        val listTop = small + 18.dp.roundToPx()
+        val listPlaceable = list.first().measure(
+            Constraints.fixed(width + inset * 2, (height - listTop).coerceAtLeast(0)),
+        )
+        val coverPlaceable = cover.first().measure(Constraints.fixed(coverPx, coverPx))
+
+        // In Up next the cover sits at the top left, as small as a row's cover.
+        geometry.coverShift = (width - coverPx) / 2f
+        geometry.coverScale = small.toFloat() / coverPx
+
+        val bigTextY = coverPx + gap
+        // The hearts' middles line up with the ✕ above and the drag handles below.
+        val heartX = width - heartPx + inset
+        layout(width, height) {
+            // Drawn in this order: the list and the small title sit under the cover, so the
+            // shrinking cover uncovers them (and the growing cover covers them) rather than
+            // passing beneath them.
+            listPlaceable.place(-inset, listTop)
+            smallTextPlaceable.place(smallTextX, (small - smallTextPlaceable.height) / 2)
+            coverPlaceable.place((width - coverPx) / 2, 0)
+            bigTextPlaceable.place(0, bigTextY)
+            bigHeartPlaceable.place(heartX, bigTextY + (bigTextHeight - heartPx) / 2)
+            bigDownloadPlaceable?.place(heartX - heartPx, bigTextY + (bigTextHeight - heartPx) / 2)
+            smallHeartPlaceable.place(heartX, (small - heartPx) / 2)
+        }
+    }
+}
+
