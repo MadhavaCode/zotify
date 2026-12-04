@@ -230,3 +230,242 @@ private fun CenteredCard(controller: PlayerCardController, content: @Composable 
     }
 }
 
+/** Space around the card, inside it, and everything in it except the cover. */
+private val CARD_MARGIN = 12.dp
+private val CARD_PADDING = CARD_INSET
+private val CARD_CONTENT = 340.dp
+
+/** How dark the screen behind the open card gets. */
+private const val SCRIM_ALPHA = 0.66f
+
+/** The card's corners when open (the bar's are 22 dp; it grows from one to the other). */
+private val CARD_CORNER = 32.dp
+private val BAR_CORNER = 22.dp
+
+/** The card's visible outline: a rounded [rect] (the window that grows from the bar). */
+private class WindowShape(private val rect: Rect, private val radius: Float) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        Outline.Rounded(RoundRect(rect, CornerRadius(radius)))
+}
+
+@Composable
+private fun CardContent(
+    controller: PlayerCardController,
+    nowPlaying: NowPlaying,
+    state: PlayerState,
+    coverSize: Dp,
+    barProgress: () -> Float,
+    positionMs: () -> Long,
+    durationMs: () -> Long,
+    onSeek: (Long) -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    liked: Boolean,
+    onToggleLike: () -> Unit,
+    onToggleDownload: () -> Unit,
+    upNext: StateFlow<List<QueueEntry>>,
+    upNextActions: UpNextActions,
+) {
+    val accent = LocalAccent.current
+    val barColor = lerp(ZColors.Surface2, accent, 0.14f)
+    val progress = controller.progress
+
+    // Fetch the big covers of the songs next and previous would play, so they're sharp the
+    // moment you skip (the server can be slow to answer).
+    val context = LocalContext.current
+    LaunchedEffect(state.nextCoverArtId, state.previousCoverArtId) {
+        listOfNotNull(state.nextCoverArtId, state.previousCoverArtId).forEach { id ->
+            context.imageLoader.enqueue(
+                ImageRequest.Builder(context).data(SubsonicUrls.coverArt(id, CoverSize.LARGE)).build(),
+            )
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                val p = progress.value
+                // Closed, the card sits where the bar is (its matching part over the bar's);
+                // open, in the middle. It moves with your finger in between.
+                val shift = controller.closedShift(this, size)
+                translationX = (1f - p) * shift.x
+                translationY = (1f - p) * shift.y
+                // Only the part inside the growing window shows: the bar's outline at first,
+                // the whole card when open.
+                val t = p.coerceIn(0f, 1f)
+                val radius = BAR_CORNER.toPx() + (CARD_CORNER.toPx() - BAR_CORNER.toPx()) * t
+                shape = WindowShape(controller.window(p, this, size), radius)
+                clip = true
+                shadowElevation = 24.dp.toPx() * phase(p, 0.6f, 1f)
+                ambientShadowColor = accent
+                spotShadowColor = accent
+            }
+            // The card's color, filling the whole window (which starts as wide as the bar,
+            // a little wider than the card), with the bar's color melting into it as it opens.
+            .drawBehind {
+                val window = controller.window(progress.value, this, size)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        listOf(lerp(ZColors.Surface2, accent, 0.20f), lerp(ZColors.Surface1, accent, 0.05f)),
+                        startY = 0f,
+                        endY = size.height,
+                    ),
+                    topLeft = window.topLeft,
+                    size = window.size,
+                )
+                val fade = 1f - phase(progress.value, 0f, 0.4f)
+                if (fade > 0f) drawRect(barColor, topLeft = window.topLeft, size = window.size, alpha = fade)
+            }
+            // The hairline edge follows the window.
+            .drawWithContent {
+                drawContent()
+                val p = progress.value
+                val t = p.coerceIn(0f, 1f)
+                val window = controller.window(p, this, size)
+                val radius = BAR_CORNER.toPx() + (CARD_CORNER.toPx() - BAR_CORNER.toPx()) * t
+                val inset = 0.5.dp.toPx()
+                drawRoundRect(
+                    color = ZColors.Hairline,
+                    topLeft = Offset(window.left + inset, window.top + inset),
+                    size = Size(window.width - inset * 2, window.height - inset * 2),
+                    cornerRadius = CornerRadius(radius),
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+            }
+            // Taps on the card stay on the card (only taps outside close it).
+            .pointerInput(Unit) { detectTapGestures { } },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                // The card's own content comes in as the bar's goes out.
+                .graphicsLayer {
+                    // At Up next the card's top row is the bar's own cover and title, exactly
+                    // where they were, so they stay solid and the growing window simply reveals
+                    // the rest. From the player, the card's content fades in as the bar's goes.
+                    alpha = if (controller.queueMode) 1f else phase(progress.value, 0.02f, 0.2f)
+                    // Faded by drawing each part fainter rather than through a temporary image,
+                    // so opening needn't set one up first.
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
+                .padding(CARD_PADDING),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .pullToClose(controller),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "NOW PLAYING",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ZColors.TextSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+                QueueButton(
+                    active = { controller.queueMode },
+                    // Fades when you press it; set already when the card opens at either side.
+                    animate = { controller.settled },
+                    onClick = { controller.showQueue(!controller.queueMode) },
+                )
+                Spacer(Modifier.width(4.dp))
+                IconCircleButton(
+                    icon = R.drawable.ic_close,
+                    contentDescription = "Close",
+                    onClick = controller::close,
+                    tint = ZColors.TextSecondary,
+                    size = 40.dp,
+                    iconSize = 22.dp,
+                    // Its middle lines up with the heart and the queue's drag handles.
+                    modifier = Modifier.offset(x = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+
+            MorphArea(
+                morph = { controller.morph.value },
+                // Up next's heart arrives just after the bar's buttons have gone.
+                heartEntrance = { if (controller.queueMode) phase(progress.value, 0.08f, 0.24f) else 1f },
+                queueMode = { controller.queueMode },
+                scrollTitle = { !controller.queueMode && controller.settled },
+                coverModifier = Modifier.pullToClose(controller),
+                nowPlaying = nowPlaying,
+                state = state,
+                coverSize = coverSize,
+                liked = liked,
+                onToggleLike = onToggleLike,
+                onToggleDownload = onToggleDownload,
+                upNext = upNext,
+                upNextActions = upNextActions,
+            )
+            Spacer(Modifier.height(20.dp))
+
+            SeekBar(
+                songId = nowPlaying.songId,
+                playing = state.isPlaying,
+                // Only keeps time while the card is out.
+                active = { controller.shown },
+                accent = accent,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                onSeek = onSeek,
+            )
+            Spacer(Modifier.height(18.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconCircleButton(
+                    icon = R.drawable.ic_skip_previous,
+                    contentDescription = "Previous",
+                    onClick = onPrevious,
+                    size = 60.dp,
+                    iconSize = 38.dp,
+                )
+                PlayPauseButton(state = state, onClick = onPlayPause, size = 76.dp, iconSize = 40.dp)
+                IconCircleButton(
+                    icon = R.drawable.ic_skip_next,
+                    contentDescription = "Next",
+                    onClick = onNext,
+                    enabled = state.hasNext,
+                    size = 60.dp,
+                    iconSize = 38.dp,
+                )
+            }
+        }
+
+        // The bar's own look, laid over the card while it's still bar-sized, so the very first
+        // frame of opening looks exactly like the bar (and the last frame of closing). Always
+        // there (invisible otherwise), so its cover is loaded the moment it's needed.
+        MiniPlayerGhost(
+            state = state,
+            progress = barProgress,
+            // At Up next the card shows the same cover and title in the same place.
+            showSong = { !controller.queueMode },
+            modifier = Modifier
+                .layout { measurable, _ ->
+                    // Exactly over where the bar was (the window's start).
+                    val closed = controller.window(0f, this, controller.cardRect.size)
+                    val placeable = measurable.measure(
+                        Constraints.fixed(closed.width.roundToInt().coerceAtLeast(0), closed.height.roundToInt().coerceAtLeast(0)),
+                    )
+                    // It's wider than the card; taking up no room itself keeps it from
+                    // being re-centred, so it lands exactly where it's put.
+                    layout(0, 0) {
+                        placeable.place(closed.left.roundToInt(), closed.top.roundToInt())
+                    }
+                }
+                .graphicsLayer {
+                    alpha = 1f - phase(progress.value, 0f, GHOST_FADE)
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                },
+        )
+    }
+}
+
