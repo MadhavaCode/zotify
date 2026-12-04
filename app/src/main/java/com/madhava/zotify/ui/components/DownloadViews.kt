@@ -299,3 +299,25 @@ fun DownloadButton(download: CollectionDownload, onClick: () -> Unit, size: Dp =
     }
 }
 
+/**
+ * [target] (read while it changes), eased so it glides between the moments it's updated
+ * rather than jumping. Read the result's value while drawing.
+ */
+@Composable
+private fun rememberSmoothProgress(active: Boolean, target: () -> Float): State<Float> {
+    val currentTarget = rememberUpdatedState(target)
+    // Read without subscribing: this composable mustn't redo itself as progress changes.
+    val shown = remember { Animatable(Snapshot.withoutReadObservation { target() }) }
+    LaunchedEffect(active) {
+        if (!active) {
+            shown.snapTo(Snapshot.withoutReadObservation { currentTarget.value() })
+            return@LaunchedEffect
+        }
+        snapshotFlow { currentTarget.value() }.collect { value ->
+            // Never runs backwards while downloading (a song restarting would look like a glitch).
+            if (value < shown.value - 0.25f) shown.snapTo(value) else shown.animateTo(value, tween(PROGRESS_GLIDE_MS, easing = LinearEasing))
+        }
+    }
+    return shown.asState()
+}
+
