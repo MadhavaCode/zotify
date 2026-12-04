@@ -72,3 +72,60 @@ data class DownloadLibrary(
         (groups.flatMap { it.songs } + singles.map { it.song }).distinctBy { it.id }
 }
 
+/** What's needed to download an album or playlist as a whole. */
+data class DownloadCollection(
+    val key: String,
+    val kind: GroupKind,
+    val title: String,
+    val subtitle: String? = null,
+    val coverArtId: String? = null,
+    val coverVersion: String? = null,
+)
+
+/**
+ * Keeps the [DownloadLibrary] in a file. Written through [AtomicFile]: the old file stays until
+ * the new one is complete, so a write cut off halfway (app killed, phone off) leaves the last
+ * good version, never a broken one.
+ */
+class DownloadLibraryStore(file: File) {
+    private val atomic = AtomicFile(file)
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    /**
+     * The saved library. Null if there's none yet (downloads made before albums and playlists
+     * were kept as such) or it can't be read: the caller then rebuilds it from the downloads,
+     * so nothing is ever lost because of it.
+     */
+    fun read(): DownloadLibrary? {
+        return try {
+            json.decodeFromString(DownloadLibrary.serializer(), atomic.readFully().decodeToString())
+        } catch (e: java.io.FileNotFoundException) {
+            null
+        } catch (e: Exception) {
+            Log.e(TAG, "Couldn't read the downloads library; rebuilding it", e)
+            null
+        }
+    }
+
+    /** Blocking; call it off the main thread, one write at a time. */
+    @Throws(IOException::class)
+    fun write(library: DownloadLibrary) {
+        atomic.baseFile.parentFile?.mkdirs()
+        val bytes = json.encodeToString(DownloadLibrary.serializer(), library).encodeToByteArray()
+        val out = atomic.startWrite()
+        try {
+            out.write(bytes)
+            atomic.finishWrite(out)
+        } catch (e: IOException) {
+            atomic.failWrite(out)
+            throw e
+        }
+    }
+
+    private companion object {
+        const val TAG = "DownloadLibrary"
+    }
+}
