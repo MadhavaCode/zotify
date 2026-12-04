@@ -863,3 +863,53 @@ private fun SeekBar(
     }
 }
 
+/** e.g. "0:07", "3:41", "1:02:05". */
+private fun formatTime(ms: Long): String {
+    val seconds = (ms / 1000).coerceAtLeast(0)
+    val h = seconds / 3600
+    val m = (seconds % 3600) / 60
+    val s = seconds % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
+/**
+ * The heart: outlined, or filled in the accent color when the song is liked. Pops when you
+ * like. When not [interactive] (the copy that's faded out) it's only a picture: touches pass
+ * straight through it to whatever is underneath.
+ */
+@Composable
+private fun LikeButton(liked: Boolean, onClick: () -> Unit, interactive: Boolean, modifier: Modifier = Modifier) {
+    val accent = LocalAccent.current
+    val pop = remember { Animatable(1f) }
+    var likes by remember { mutableIntStateOf(0) }
+    LaunchedEffect(likes) {
+        if (likes == 0) return@LaunchedEffect
+        pop.animateTo(1.3f, tween(110))
+        pop.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMedium))
+    }
+    val icon = if (liked) R.drawable.ic_favorite else R.drawable.ic_favorite_border
+    val tint = if (liked) accent else ZColors.TextSecondary
+    val popModifier = modifier.graphicsLayer {
+        scaleX = pop.value
+        scaleY = pop.value
+    }
+    if (!interactive) {
+        Box(popModifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(28.dp))
+        }
+        return
+    }
+    IconCircleButton(
+        icon = icon,
+        contentDescription = if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
+        onClick = {
+            if (!liked) likes++
+            onClick()
+        },
+        tint = tint,
+        size = 48.dp,
+        iconSize = 28.dp,
+        haptic = if (liked) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
+        modifier = popModifier,
+    )
+}
