@@ -321,3 +321,30 @@ private fun rememberSmoothProgress(active: Boolean, target: () -> Float): State<
     return shown.asState()
 }
 
+/** An arc from the top, clockwise, [progress] of the way round, [inset] in from the edge. */
+private fun DrawScope.drawProgressArc(color: Color, progress: Float, stroke: Float, inset: Float) {
+    if (progress <= 0f) return
+    val diameter = size.minDimension - inset * 2f
+    drawArc(
+        color = color,
+        startAngle = -90f,
+        sweepAngle = 360f * progress.coerceIn(0f, 1f),
+        useCenter = false,
+        topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f),
+        size = Size(diameter, diameter),
+        style = Stroke(stroke, cap = StrokeCap.Round),
+    )
+}
+
+/** A small down arrow in the middle, [radius] from its middle to its ends. */
+private fun DrawScope.drawDownArrow(color: Color, radius: Float, stroke: Float) {
+    if (color.alpha <= 0f) return
+    val c = center
+    val top = c.y - radius * 0.45f
+    val tip = c.y + radius * 0.42f
+    drawLine(color, Offset(c.x, top), Offset(c.x, tip), stroke, StrokeCap.Round)
+    val wing = radius * 0.36f
+    drawLine(color, Offset(c.x - wing, tip - wing), Offset(c.x, tip), stroke, StrokeCap.Round)
+    drawLine(color, Offset(c.x + wing, tip - wing), Offset(c.x, tip), stroke, StrokeCap.Round)
+}
+
