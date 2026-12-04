@@ -701,3 +701,64 @@ private fun MorphArea(
     }
 }
 
+/** The player's parts leaving: gone by a third of the way, lifting slightly as they go. */
+private fun androidx.compose.ui.graphics.GraphicsLayerScope.fadeAway(m: Float) {
+    val out = phase(m, 0f, 0.35f)
+    alpha = 1f - out
+    translationY = -out * 8.dp.toPx()
+}
+
+/** Up next's parts arriving: in over the last part of the way, settling slightly into place. */
+private fun androidx.compose.ui.graphics.GraphicsLayerScope.fadeArrive(m: Float) {
+    val arrive = phase(m, 0.55f, 1f)
+    alpha = arrive
+    translationY = (1f - arrive) * 8.dp.toPx()
+}
+
+/**
+ * The song's title and artist; they change together. [big] for the player (title scrolls
+ * if it's long), small for beside the cover in Up next (sized like the queue's rows).
+ */
+@Composable
+private fun TitleAndArtist(nowPlaying: NowPlaying, error: String?, big: Boolean, scroll: Boolean) {
+    AnimatedContent(
+        targetState = nowPlaying.title to nowPlaying.artist,
+        transitionSpec = {
+            (fadeIn(tween(SONG_CHANGE_MS)) + slideInVertically(tween(SONG_CHANGE_MS)) { it / 3 }) togetherWith
+                (fadeOut(tween(SONG_CHANGE_MS / 2)) + slideOutVertically(tween(SONG_CHANGE_MS / 2)) { -it / 3 })
+        },
+        label = "cardText",
+        modifier = Modifier.fillMaxWidth(),
+    ) { (title, artist) ->
+        Column(Modifier.fillMaxWidth()) {
+            Text(
+                text = title,
+                // Small, it's set exactly like the mini player's title (it becomes this one).
+                style = if (big) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleSmall,
+                color = ZColors.TextPrimary,
+                maxLines = 1,
+                overflow = if (big) TextOverflow.Clip else TextOverflow.Ellipsis,
+                modifier = if (scroll) {
+                    Modifier
+                        .fillMaxWidth()
+                        .basicMarquee(
+                            iterations = Int.MAX_VALUE,
+                            initialDelayMillis = 2000,
+                            spacing = MarqueeSpacing(48.dp),
+                        )
+                } else {
+                    Modifier.fillMaxWidth()
+                },
+            )
+            Spacer(Modifier.height(if (big) 4.dp else 2.dp))
+            Text(
+                text = error ?: artist,
+                style = if (big) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall,
+                color = if (error != null) ZColors.Error else ZColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
