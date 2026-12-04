@@ -189,3 +189,40 @@ class PlayerCardController(private val scope: CoroutineScope) {
     }
 }
 
+/** Layout facts shared by the card and the bar, so the bar's parts land exactly on the card's. */
+internal val CARD_INSET = 24.dp
+/** The card's header (40) and the gap below it (16): where the now-playing row starts. */
+internal val CARD_HEADER = 56.dp
+/** Half the height of the card's play button row. */
+internal val CARD_CONTROLS_HALF = 38.dp
+/** The bar's cover sits this far in from its top and left. */
+internal val MINI_COVER_INSET = 9.dp
+/** Half the height of the bar's row (66). */
+internal val MINI_ROW_HALF = 33.dp
+
+/**
+ * Pull down here to fold the card back into the bar (it follows your finger). Only a
+ * downward drag counts; taps and sideways moves go to whatever is underneath.
+ */
+fun Modifier.pullToClose(controller: PlayerCardController): Modifier = pointerInput(controller) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        var pulling = false
+        val start = awaitTouchSlopOrCancellation(down.id) { change, over ->
+            if (over.y > 0f && abs(over.y) > abs(over.x)) {
+                pulling = true
+                change.consume()
+            }
+        }
+        if (start == null || !pulling) return@awaitEachGesture
+        val velocity = VelocityTracker().apply { addPointerInputChange(start) }
+        controller.beginDrag(controller.queueMode)
+        controller.dragBy(-(start.position - down.position).y, this)
+        drag(start.id) { change ->
+            velocity.addPointerInputChange(change)
+            controller.dragBy(-change.positionChange().y, this)
+            change.consume()
+        }
+        controller.endDrag(-velocity.calculateVelocity().y, this)
+    }
+}
