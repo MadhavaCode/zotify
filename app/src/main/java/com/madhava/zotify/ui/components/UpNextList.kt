@@ -480,3 +480,50 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.swipeToR
     }
 }
 
+/** "Removed “Song”   Undo": a bar across the bottom of the list for a few seconds. */
+@Composable
+private fun UndoPill(removed: RemovedEntry?, onUndo: (RemovedEntry) -> Unit, modifier: Modifier = Modifier) {
+    // Keep the last one while it animates away.
+    var last by remember { mutableStateOf<RemovedEntry?>(null) }
+    SideEffect { if (removed != null) last = removed }
+    AnimatedVisibility(
+        visible = removed != null,
+        enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(tween(160)),
+        exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(160)),
+        modifier = modifier,
+    ) {
+        val entry = removed ?: last ?: return@AnimatedVisibility
+        val accent = LocalAccent.current
+        val shape = RoundedCornerShape(16.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .shadow(elevation = 10.dp, shape = shape)
+                .clip(shape)
+                .background(lerp(ZColors.Surface3, accent, 0.10f))
+                .border(1.dp, ZColors.Hairline, shape)
+                .padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Removed “${entry.title}”",
+                style = MaterialTheme.typography.bodyMedium,
+                color = ZColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                modifier = Modifier
+                    .height(44.dp)
+                    .pressable(onClick = { onUndo(entry) }, pressedScale = 0.92f)
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Undo", style = MaterialTheme.typography.labelLarge, color = accent)
+            }
+        }
+    }
+}
+
