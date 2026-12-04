@@ -324,3 +324,35 @@ private fun LazyGridScope.sectionContent(
     }
 }
 
+@Composable
+private fun EmptySection(section: LibrarySection, onRetry: () -> Unit) {
+    when (section) {
+        LibrarySection.Playlists -> MessageView(
+            icon = R.drawable.ic_queue_music,
+            title = "No playlists yet",
+            message = "Make one above, or tap ⋯ on any song to add it to a new playlist. They're saved to Navidrome.",
+        )
+        LibrarySection.Albums -> MessageView(
+            icon = R.drawable.ic_album,
+            title = "No albums yet",
+            message = "Add music to Navidrome and its albums will show up here.",
+            actionText = "Refresh",
+            onAction = onRetry,
+        )
+        LibrarySection.Artists -> MessageView(
+            icon = R.drawable.ic_person,
+            title = "No artists yet",
+            message = "Add music to Navidrome and its artists will show up here.",
+            actionText = "Refresh",
+            onAction = onRetry,
+        )
+        LibrarySection.Genres -> MessageView(
+            icon = R.drawable.ic_genre,
+            title = "No genres yet",
+            message = "Genres come from the genre tag in your music files. Once songs are tagged (like Rap or Anime), they show up here.",
+            actionText = "Refresh",
+            onAction = onRetry,
+        )
+    }
+}
+
