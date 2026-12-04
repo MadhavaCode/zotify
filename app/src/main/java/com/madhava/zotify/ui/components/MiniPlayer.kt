@@ -185,3 +185,156 @@ fun MiniPlayerGhost(state: PlayerState, progress: () -> Float, showSong: () -> B
     }
 }
 
+/** What's inside the bar: cover, title and artist, the three buttons, and the progress line. */
+@Composable
+private fun MiniPlayerContent(
+    state: PlayerState,
+    nowPlaying: NowPlaying,
+    progress: () -> Float,
+    ticking: Boolean,
+    scrollTitle: Boolean,
+    direction: Int,
+    interactive: Boolean,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    showSong: (() -> Boolean)? = null,
+) {
+    val accent = LocalAccent.current
+    val nudge = with(LocalDensity.current) { SWIPE_NUDGE.roundToPx() }
+    // Hidden but still taking its room, so everything else stays where it is. Checked while
+    // drawing, so showing or hiding it costs nothing.
+    val songModifier = if (showSong == null) Modifier else Modifier.graphicsLayer { alpha = if (showSong()) 1f else 0f }
+
+    // Refresh the progress line a few times a second while playing.
+    // Drawn only, so the bar itself never re-lays out. Playing, it steps a few times a second
+    // (under a pixel each time, so it reads as smooth without redrawing every frame); a seek
+    // glides it to the new spot; a new song starts it from the beginning.
+    val fraction = remember { Animatable(progress()) }
+    LaunchedEffect(ticking, nowPlaying.songId) {
+        fraction.snapTo(progress())
+        while (ticking) {
+            delay(PROGRESS_TICK_MS)
+            val next = progress()
+            if (abs(next - fraction.value) > 0.02f) {
+                launch { fraction.animateTo(next, Motion.settle()) }
+            } else if (!fraction.isRunning) {
+                fraction.snapTo(next)
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(66.dp)
+            .padding(start = MINI_COVER_INSET, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AnimatedContent(
+            targetState = nowPlaying.coverArtId,
+            transitionSpec = {
+                songChange(direction = direction, nudge = nudge) {
+                    (fadeIn(tween(SONG_CHANGE_MS)) + scaleIn(tween(SONG_CHANGE_MS), initialScale = 0.85f)) togetherWith
+                        (fadeOut(tween(SONG_CHANGE_MS / 2)) + scaleOut(tween(SONG_CHANGE_MS / 2), targetScale = 1.05f))
+                }
+            },
+            label = "miniCover",
+            modifier = songModifier,
+        ) { cover ->
+            CoverArt(coverArtId = cover, size = 48.dp, corner = 12.dp)
+        }
+        // The text column starts inside a soft fade zone, so a scrolling title fades
+        // out at both edges instead of being cut off.
+        Spacer(Modifier.width(2.dp))
+        // Title and artist change together, in step with the cover.
+        AnimatedContent(
+            targetState = nowPlaying.title to nowPlaying.artist,
+            transitionSpec = {
+                songChange(direction = direction, nudge = nudge) {
+                    (fadeIn(tween(SONG_CHANGE_MS)) + slideInVertically(tween(SONG_CHANGE_MS)) { it / 3 }) togetherWith
+                        (fadeOut(tween(SONG_CHANGE_MS / 2)) + slideOutVertically(tween(SONG_CHANGE_MS / 2)) { -it / 3 })
+                }
+            },
+            label = "miniText",
+            modifier = Modifier.weight(1f).then(songModifier),
+        ) { (title, artist) ->
+            Column {
+                Box(Modifier.fadingEdges(FADE)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = ZColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = if (scrollTitle) TextOverflow.Clip else TextOverflow.Ellipsis,
+                        // Marquee outside, padding inside: the text starts clear of the fade
+                        // and scrolls through it.
+                        modifier = if (scrollTitle) {
+                            Modifier
+                                .basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    initialDelayMillis = 2000,
+                                    spacing = MarqueeSpacing(40.dp),
+                                )
+                                .padding(horizontal = FADE)
+                        } else {
+                            Modifier.padding(horizontal = FADE)
+                        },
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                val error = state.error
+                Text(
+                    text = error?.title ?: artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (error != null) ZColors.Error else ZColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = FADE),
+                )
+            }
+        }
+        Spacer(Modifier.width(2.dp))
+        if (interactive) {
+            IconCircleButton(
+                icon = R.drawable.ic_skip_previous,
+                contentDescription = "Previous",
+                onClick = onPrevious,
+                size = 42.dp,
+                iconSize = 28.dp,
+            )
+        } else {
+            StillIcon(R.drawable.ic_skip_previous, size = 42.dp, iconSize = 28.dp)
+        }
+        PlayPauseButton(state = state, onClick = onPlayPause, interactive = interactive)
+        if (interactive) {
+            IconCircleButton(
+                icon = R.drawable.ic_skip_next,
+                contentDescription = "Next",
+                onClick = onNext,
+                enabled = state.hasNext,
+                size = 42.dp,
+                iconSize = 28.dp,
+            )
+        } else {
+            StillIcon(R.drawable.ic_skip_next, size = 42.dp, iconSize = 28.dp, dim = !state.hasNext)
+        }
+    }
+    // Progress line.
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .padding(horizontal = 18.dp)
+            .clip(CircleShape)
+            .background(ZColors.Hairline),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .drawBehind { drawRect(accent, size = Size(size.width * fraction.value.coerceIn(0f, 1f), size.height)) },
+        )
+    }
+    Spacer(Modifier.height(6.dp))
+}
+
