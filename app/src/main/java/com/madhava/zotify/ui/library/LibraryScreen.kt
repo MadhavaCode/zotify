@@ -356,3 +356,30 @@ private fun EmptySection(section: LibrarySection, onRetry: () -> Unit) {
     }
 }
 
+/** The artists whose name contains [query] (all of them while it's empty). */
+private fun matchingArtists(viewModel: LibraryViewModel, query: String): List<Artist> {
+    val all = viewModel.artists.state.items
+    return if (query.isEmpty()) all else all.filter { it.name.contains(query, ignoreCase = true) }
+}
+
+private fun subtitleFor(viewModel: LibraryViewModel, section: LibrarySection, artistQuery: String): String? {
+    val state = viewModel.loader(section).state
+    if (!state.loaded || state.items.isEmpty()) return null
+    if (section == LibrarySection.Artists && artistQuery.isNotEmpty()) {
+        val found = matchingArtists(viewModel, artistQuery).size
+        return when (found) {
+            0 -> null // The "No results" message says it already.
+            1 -> "1 result"
+            else -> "$found results"
+        }
+    }
+    val count = state.items.size
+    val plus = if (state.endReached) "" else "+"
+    return when (section) {
+        LibrarySection.Playlists -> if (count == 1) "1 playlist" else "$count playlists"
+        LibrarySection.Albums -> if (count == 1) "1 album" else "$count$plus albums"
+        LibrarySection.Artists -> if (count == 1) "1 artist" else "$count artists"
+        LibrarySection.Genres -> if (count == 1) "1 genre" else "$count genres"
+    }
+}
+
