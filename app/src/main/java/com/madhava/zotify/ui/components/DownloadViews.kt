@@ -213,3 +213,89 @@ class CollectionDownload(downloads: Downloads, songs: List<Song>, private val in
     }
 }
 
+/**
+ * The download state of [songs], the album or playlist called [key] in Downloads ("album:<id>",
+ * "playlist:<id>", "liked"); null for one that's opened from Downloads (it's in there, always).
+ */
+@Composable
+fun rememberCollectionDownload(songs: List<Song>, key: String?): CollectionDownload? {
+    val downloads = LocalDownloads.current ?: return null
+    val inDownloads = if (key == null) {
+        rememberUpdatedState(true)
+    } else {
+        val library by downloads.library.collectAsStateWithLifecycle()
+        rememberUpdatedState(library.group(key) != null)
+    }
+    return remember(downloads, songs) { CollectionDownload(downloads, songs) { inDownloads.value } }
+}
+
+/**
+ * The round download button beside Play and Shuffle on an album or playlist: an arrow to
+ * download it all; a ring filling while it downloads; solid in the accent once it's all on the
+ * phone. A ring part-way round means some songs are still missing (tap to get them).
+ */
+@Composable
+fun DownloadButton(download: CollectionDownload, onClick: () -> Unit, size: Dp = 54.dp, contentDescription: String? = null) {
+    val accent = LocalAccent.current
+    val state = download.state
+    val done = state == CollectionDownloadState.Done
+    val fill = animateFloatAsState(
+        targetValue = if (done) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow),
+        label = "downloadButtonFill",
+    )
+    val showRing = state == CollectionDownloadState.Downloading || state == CollectionDownloadState.Partial
+    val ringAlpha by animateFloatAsState(if (showRing) 1f else 0f, tween(220), label = "downloadRing")
+    val progress = rememberSmoothProgress(active = showRing, download::progress)
+    val iconTint = when (state) {
+        CollectionDownloadState.Downloading -> accent
+        else -> ZColors.TextPrimary
+    }
+    Box(
+        Modifier
+            .size(size)
+            .pressable(onClick = onClick, pressedScale = 0.86f, haptic = HapticFeedbackType.ContextClick)
+            .semantics {
+                this.contentDescription = contentDescription ?: when (state) {
+                    CollectionDownloadState.None -> "Download"
+                    CollectionDownloadState.Partial -> "Download the rest"
+                    CollectionDownloadState.Downloading -> "Downloading"
+                    CollectionDownloadState.Done -> "Downloaded"
+                }
+            }
+            .clip(CircleShape)
+            .background(ZColors.Surface2)
+            .border(1.dp, ZColors.Hairline, CircleShape)
+            .drawBehind {
+                val f = fill.value
+                if (f > 0f) drawCircle(accent, radius = this.size.minDimension / 2f * f.coerceAtMost(1.15f))
+                if (ringAlpha > 0f) {
+                    val stroke = 2.5.dp.toPx()
+                    val inset = 3.dp.toPx() + stroke / 2f
+                    drawProgressArc(
+                        color = ZColors.TextTertiary.copy(alpha = 0.35f * ringAlpha),
+                        progress = 1f,
+                        stroke = stroke,
+                        inset = inset,
+                    )
+                    drawProgressArc(accent.copy(alpha = ringAlpha), progress.value, stroke, inset)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_download),
+            contentDescription = null,
+            tint = lerp(iconTint, Color.Black, fill.value.coerceIn(0f, 1f)),
+            modifier = Modifier
+                .size(24.dp)
+                .graphicsLayer {
+                    // A small hop as it turns solid.
+                    val pop = 1f + 0.12f * kotlin.math.sin(fill.value.coerceIn(0f, 1f) * Math.PI.toFloat())
+                    scaleX = pop
+                    scaleY = pop
+                },
+        )
+    }
+}
+
