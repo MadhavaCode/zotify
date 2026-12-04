@@ -156,3 +156,60 @@ private fun DownloadDot(status: DownloadStatus, progress: () -> Float, modifier:
     }
 }
 
+/** What a whole album's or playlist's download looks like. */
+enum class CollectionDownloadState {
+    /** Not in Downloads (its songs may still be, on their own or in another download). */
+    None,
+
+    /** In Downloads, but some songs aren't on the phone (e.g. songs were added to the playlist since). */
+    Partial,
+    Downloading,
+    Done,
+}
+
+/**
+ * The download state of an album or playlist ([songs] as they are now), kept up to date as
+ * their downloads change. [inDownloads]: whether it's in Downloads as an album or playlist
+ * (read as state). Songs downloaded on their own don't make it downloaded.
+ */
+@Stable
+class CollectionDownload(downloads: Downloads, songs: List<Song>, private val inDownloads: () -> Boolean) {
+    val songIds: List<String> = songs.map { it.id }.distinct()
+    private val marks = songIds.map(downloads::mark)
+
+    val state: CollectionDownloadState by derivedStateOf {
+        var done = 0
+        var active = 0
+        for (mark in marks) {
+            when (mark.status) {
+                DownloadStatus.Done -> done++
+                DownloadStatus.Queued, DownloadStatus.Downloading -> active++
+                else -> Unit
+            }
+        }
+        when {
+            marks.isEmpty() || !inDownloads() -> CollectionDownloadState.None
+            active > 0 -> CollectionDownloadState.Downloading
+            done == marks.size -> CollectionDownloadState.Done
+            else -> CollectionDownloadState.Partial
+        }
+    }
+
+    /** Some of its songs couldn't download. */
+    val anyFailed: Boolean by derivedStateOf { marks.any { it.status == DownloadStatus.Failed } }
+
+    /** How much of it is on the phone, 0 to 1 (songs part-way count part-way). Read it while drawing. */
+    fun progress(): Float {
+        if (marks.isEmpty()) return 0f
+        var sum = 0f
+        for (mark in marks) {
+            sum += when (mark.status) {
+                DownloadStatus.Done -> 1f
+                DownloadStatus.Downloading -> mark.progress
+                else -> 0f
+            }
+        }
+        return sum / marks.size
+    }
+}
+
