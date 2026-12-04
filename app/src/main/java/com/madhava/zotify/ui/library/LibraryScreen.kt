@@ -438,3 +438,41 @@ private fun LikedSongsRow(count: Int, onClick: () -> Unit) {
     }
 }
 
+/**
+ * "Downloads", pinned under Liked Songs: what's downloaded, which plays with no connection.
+ * Says so while songs are downloading.
+ */
+@Composable
+private fun DownloadsRow(onClick: () -> Unit) {
+    val accent = LocalAccent.current
+    val downloads = LocalDownloads.current ?: return
+    val summary by downloads.summary.collectAsStateWithLifecycle()
+    val subtitle = when {
+        summary.active > 0 && summary.waiting == DownloadWait.None -> "Downloading ${songCount(summary.active)}"
+        summary.active > 0 -> "Waiting to download ${songCount(summary.active)}"
+        else -> "Downloaded · ${songCount(summary.songCount)}"
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .pressable(onClick = onClick, pressedScale = 0.985f)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(60.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Brush.linearGradient(listOf(lerp(accent, Color.Black, 0.35f), lerp(accent, Color.Black, 0.8f)))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(R.drawable.ic_download), contentDescription = null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(30.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column {
+            Text("Downloads", style = MaterialTheme.typography.titleMedium, color = ZColors.TextPrimary)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = ZColors.TextSecondary)
+        }
+    }
+}
