@@ -485,3 +485,77 @@ private fun rememberBarGestures(
     return BarGestures(modifier = modifier, directionState = { direction })
 }
 
+/** Fades content out over [width] at the left and right edges. */
+private fun Modifier.fadingEdges(width: Dp) = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val edge = (width.toPx() / size.width).coerceIn(0f, 0.5f)
+        drawRect(
+            brush = Brush.horizontalGradient(
+                0f to Color.Transparent,
+                edge to Color.Black,
+                1f - edge to Color.Black,
+                1f to Color.Transparent,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
+/** White play/pause circle; shows a spinner while the song is loading. Shared with the player card. */
+@Composable
+internal fun PlayPauseButton(
+    state: PlayerState,
+    onClick: () -> Unit,
+    size: Dp = 44.dp,
+    iconSize: Dp = 26.dp,
+    interactive: Boolean = true,
+) {
+    val showPause = state.playWhenReady && state.error == null
+    val buffering = state.isBuffering && state.playWhenReady
+    Box(
+        modifier = Modifier
+            .size(size)
+            .then(
+                if (interactive) {
+                    Modifier.pressable(
+                        onClick = onClick,
+                        pressedScale = 0.86f,
+                        haptic = if (showPause) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .clip(CircleShape)
+            .background(ZColors.TextPrimary),
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = when {
+                buffering -> 0
+                showPause -> 1
+                else -> 2
+            },
+            transitionSpec = {
+                (fadeIn(spring(stiffness = Spring.StiffnessMedium)) + scaleIn(initialScale = 0.5f)) togetherWith
+                    (fadeOut() + scaleOut(targetScale = 0.5f))
+            },
+            label = "playPause",
+        ) { mode ->
+            when (mode) {
+                0 -> CircularProgressIndicator(
+                    color = ZColors.Black,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(iconSize * 0.7f),
+                )
+                else -> Icon(
+                    painter = painterResource(if (mode == 1) R.drawable.ic_pause else R.drawable.ic_play_arrow),
+                    contentDescription = if (mode == 1) "Pause" else "Play",
+                    tint = ZColors.Black,
+                    modifier = Modifier.size(iconSize),
+                )
+            }
+        }
+    }
+}
