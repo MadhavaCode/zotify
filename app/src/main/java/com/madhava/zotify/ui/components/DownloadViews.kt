@@ -348,3 +348,80 @@ private fun DrawScope.drawDownArrow(color: Color, radius: Float, stroke: Float) 
     drawLine(color, Offset(c.x + wing, tip - wing), Offset(c.x, tip), stroke, StrokeCap.Round)
 }
 
+private const val PROGRESS_GLIDE_MS = 300
+
+/**
+ * The player's download button, beside the heart: an arrow to download the song; a ring
+ * filling while it downloads; a solid dot with an arrow once it's on the phone (tap to remove).
+ * Red if it couldn't download. When not [interactive] (the copy that's faded out) it's only a
+ * picture.
+ */
+@Composable
+fun SongDownloadButton(songId: String, onClick: () -> Unit, interactive: Boolean, modifier: Modifier = Modifier) {
+    val downloads = LocalDownloads.current ?: return
+    val accent = LocalAccent.current
+    val mark = remember(songId, downloads) { downloads.mark(songId) }
+    val status = mark.status
+    val fill = animateFloatAsState(
+        targetValue = if (status == DownloadStatus.Done) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow),
+        label = "songDownloadFill",
+    )
+    val active = status == DownloadStatus.Queued || status == DownloadStatus.Downloading
+    val ringAlpha by animateFloatAsState(if (active) 1f else 0f, tween(220), label = "songDownloadRing")
+    val progress = rememberSmoothProgress(active = status == DownloadStatus.Downloading, mark::progress)
+    val arrowColor = when (status) {
+        DownloadStatus.Failed -> ZColors.Error
+        DownloadStatus.Queued, DownloadStatus.Downloading -> accent
+        else -> ZColors.TextSecondary
+    }
+    val base = modifier.size(48.dp)
+    val touch = if (interactive) {
+        base
+            .pressable(
+                onClick = onClick,
+                pressedScale = 0.86f,
+                haptic = if (status == DownloadStatus.None || status == DownloadStatus.Failed) {
+                    HapticFeedbackType.ToggleOn
+                } else {
+                    HapticFeedbackType.ToggleOff
+                },
+            )
+            .semantics {
+                contentDescription = when (status) {
+                    DownloadStatus.None -> "Download"
+                    DownloadStatus.Failed -> "Try downloading again"
+                    DownloadStatus.Queued, DownloadStatus.Downloading -> "Cancel download"
+                    DownloadStatus.Done -> "Remove download"
+                }
+            }
+    } else {
+        base
+    }
+    Canvas(touch) {
+        // The same size as the heart beside it.
+        val radius = 12.5.dp.toPx()
+        val stroke = 2.dp.toPx()
+        val f = fill.value
+        val solid = f.coerceIn(0f, 1f)
+        if (ringAlpha > 0f && solid < 1f) {
+            val inset = size.minDimension / 2f - radius
+            drawProgressArc(ZColors.TextTertiary.copy(alpha = 0.45f * ringAlpha * (1f - solid)), 1f, stroke, inset)
+            drawProgressArc(accent.copy(alpha = ringAlpha), if (status == DownloadStatus.Downloading) progress.value else 0f, stroke, inset)
+        }
+        if (solid < 1f) {
+            // The outline circle of the plain button (gone while the ring shows).
+            val outline = (1f - ringAlpha) * (1f - solid)
+            if (outline > 0f) {
+                drawCircle(arrowColor.copy(alpha = arrowColor.alpha * outline), radius - stroke / 2f, style = Stroke(stroke))
+            }
+            drawDownArrow(lerp(arrowColor, Color.Black, solid).copy(alpha = 1f - solid), radius, stroke)
+        }
+        if (f > 0f) {
+            // Done: fills in from the middle with a little spring, and the arrow turns dark.
+            drawCircle(accent, radius * f.coerceAtMost(1.12f))
+            drawDownArrow(Color.Black.copy(alpha = ((f - 0.4f) / 0.6f).coerceIn(0f, 1f)), radius, stroke)
+        }
+    }
+}
+
