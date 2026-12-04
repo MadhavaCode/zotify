@@ -762,3 +762,104 @@ private fun TitleAndArtist(nowPlaying: NowPlaying, error: String?, big: Boolean,
     }
 }
 
+/** Where the song is: drag or tap to jump. Elapsed time on the left, length on the right. */
+@Composable
+private fun SeekBar(
+    songId: String,
+    playing: Boolean,
+    active: () -> Boolean,
+    accent: Color,
+    positionMs: () -> Long,
+    durationMs: () -> Long,
+    onSeek: (Long) -> Unit,
+) {
+    var position by remember { mutableLongStateOf(positionMs()) }
+    var duration by remember { mutableLongStateOf(durationMs()) }
+    // While your finger is on the bar, where it is (0 to 1).
+    var dragging by remember { mutableStateOf<Float?>(null) }
+
+    val active = active()
+    LaunchedEffect(songId, playing, active) {
+        position = positionMs()
+        duration = durationMs()
+        while (active) {
+            position = positionMs()
+            duration = durationMs()
+            delay(if (playing) 200 else 600)
+        }
+    }
+
+    fun seek(fraction: Float) {
+        if (duration <= 0) return
+        val target = (fraction.coerceIn(0f, 1f) * duration).toLong()
+        position = target
+        onSeek(target)
+    }
+
+    val fraction = dragging ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val trackHeight by animateDpAsState(if (dragging != null) 6.dp else 4.dp, label = "track")
+    val thumb by animateDpAsState(if (dragging != null) 18.dp else 12.dp, label = "thumb")
+
+    Column(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp)
+                .pointerInput(duration) {
+                    detectTapGestures { offset -> seek(offset.x / size.width) }
+                }
+                .pointerInput(duration) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset -> dragging = (offset.x / size.width).coerceIn(0f, 1f) },
+                        onDragEnd = {
+                            dragging?.let(::seek)
+                            dragging = null
+                        },
+                        onDragCancel = { dragging = null },
+                    ) { change, _ ->
+                        change.consume()
+                        dragging = (change.position.x / size.width).coerceIn(0f, 1f)
+                    }
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val width = maxWidth
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(trackHeight)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f)),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(fraction)
+                        .height(trackHeight)
+                        .background(accent),
+                )
+            }
+            Box(
+                Modifier
+                    .offset(x = (width * fraction - thumb / 2).coerceIn(0.dp, width - thumb))
+                    .size(thumb)
+                    .clip(CircleShape)
+                    .background(ZColors.TextPrimary),
+            )
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+            val shownMs = dragging?.let { (it * duration).toLong() } ?: position
+            Text(
+                text = formatTime(shownMs),
+                style = MaterialTheme.typography.labelMedium.merge(TabularNumbers),
+                color = ZColors.TextSecondary,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (duration > 0) formatTime(duration) else "",
+                style = MaterialTheme.typography.labelMedium.merge(TabularNumbers),
+                color = ZColors.TextSecondary,
+            )
+        }
+    }
+}
+
