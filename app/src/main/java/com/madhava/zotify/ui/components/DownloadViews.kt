@@ -425,3 +425,92 @@ fun SongDownloadButton(songId: String, onClick: () -> Unit, interactive: Boolean
     }
 }
 
+/**
+ * On the Downloads page, under the header: what downloads are doing right now (with a thin
+ * progress line), why they're waiting, or what went wrong. Not shown while all is done.
+ */
+@Composable
+fun DownloadStatusRow() {
+    val downloads = LocalDownloads.current ?: return
+    val summary by downloads.summary.collectAsStateWithLifecycle()
+    val accent = LocalAccent.current
+    val line: Pair<String, String?>? = when {
+        summary.active > 0 -> when (summary.waiting) {
+            DownloadWait.Tailscale -> "Waiting for Tailscale" to "${songCount(summary.active)} will download once it's on."
+            DownloadWait.Connection -> "Waiting for a connection" to "${songCount(summary.active)} will download once you're online."
+            DownloadWait.SignedOut -> "Sign in to download" to null
+            DownloadWait.None -> "Downloading ${songCount(summary.active)}" to null
+        }
+        summary.storageFull -> "Phone storage is full" to "Free up space, then try again."
+        summary.failed > 0 -> "${songCount(summary.failed)} couldn't download" to "They'll try again when you're back online."
+        else -> null
+    }
+    // The last thing said stays while the row folds away.
+    var shown by remember { mutableStateOf(line) }
+    if (line != null) shown = line
+    val downloading = summary.active > 0 && summary.waiting == DownloadWait.None
+    val failed = summary.active == 0 && summary.failed > 0
+    AnimatedVisibility(
+        visible = line != null,
+        enter = expandVertically(Motion.settle(IntSize.VisibilityThreshold)) + fadeIn(Motion.fadeIn(260, delayMillis = 60)),
+        exit = shrinkVertically(Motion.settle(IntSize.VisibilityThreshold)) + fadeOut(Motion.fadeOut(140)),
+    ) {
+        val (title, detail) = shown ?: return@AnimatedVisibility
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = ScreenGutter)
+                .padding(bottom = 16.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(ZColors.Surface1)
+                .border(1.dp, ZColors.Hairline, RoundedCornerShape(14.dp))
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (failed) ZColors.Error else ZColors.TextPrimary,
+                    )
+                    if (detail != null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(detail, style = MaterialTheme.typography.bodySmall, color = ZColors.TextSecondary)
+                    }
+                }
+                if (failed && !summary.storageFull) {
+                    Spacer(Modifier.width(12.dp))
+                    SecondaryButton(text = "Retry", onClick = downloads::retryFailed, icon = R.drawable.ic_refresh, height = 38.dp)
+                }
+            }
+            if (downloading) {
+                Spacer(Modifier.height(12.dp))
+                val progress = rememberSmoothProgress(active = true) { downloads.roundProgress.value }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(ZColors.Surface3)
+                        .drawBehind {
+                            drawRect(accent, size = Size(size.width * progress.value.coerceIn(0f, 1f), size.height))
+                        },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Under a "can't reach the server" message: the way to the music that's on the phone. Only
+ * there when something is downloaded.
+ */
+@Composable
+fun OpenDownloadsButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val downloads = LocalDownloads.current ?: return
+    val summary by downloads.summary.collectAsStateWithLifecycle()
+    if (summary.songCount == 0) return
+    Box(modifier.fillMaxWidth().padding(bottom = 32.dp), contentAlignment = Alignment.Center) {
+        SecondaryButton(text = "Open Downloads", onClick = onClick, icon = R.drawable.ic_download)
+    }
+}
