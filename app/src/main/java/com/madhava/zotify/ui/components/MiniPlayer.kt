@@ -374,3 +374,114 @@ private fun AnimatedContentTransitionScope<*>.songChange(
         (fadeOut(tween(SONG_CHANGE_MS / 2)) + slideOutHorizontally(tween(SONG_CHANGE_MS / 2, easing = easing)) { direction * nudge })
 }
 
+/** What a sideways swipe on the bar is about to do once you let go. */
+private enum class BarSwipe { None, Next, Previous }
+
+/** The bar's swipes, and which way the song last changed (for its animation). */
+private class BarGestures(val modifier: Modifier, private val directionState: () -> Int) {
+    /** -1 just after a swipe to the next song, 1 after one to the previous; 0 otherwise. */
+    val direction: Int get() = directionState()
+}
+
+/**
+ * Swipes on the bar. Up: the player card grows out of the bar at Up next and follows your
+ * finger; let go past about a third (or flick) and it opens, otherwise it folds back. You
+ * feel a tick when a pull is far enough to open. Sideways: nothing moves; once the swipe is
+ * far enough you feel a tick (and another if you go back), and letting go changes the song.
+ */
+@Composable
+private fun rememberBarGestures(
+    canGoNext: Boolean,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    card: PlayerCardController,
+): BarGestures {
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    var direction by remember { mutableIntStateOf(0) }
+    var directionReset by remember { mutableStateOf<Job?>(null) }
+    val next by rememberUpdatedState(onNext)
+    val previous by rememberUpdatedState(onPrevious)
+    val nextAllowed by rememberUpdatedState(canGoNext)
+
+    val modifier = Modifier.pointerInput(card) {
+        val armAt = 40.dp.toPx()
+        val flickAt = 16.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var vertical = false
+            val start = awaitTouchSlopOrCancellation(down.id) { change, over ->
+                vertical = abs(over.y) > abs(over.x)
+                change.consume()
+            } ?: return@awaitEachGesture
+            val velocity = VelocityTracker().apply { addPointerInputChange(start) }
+            var total = start.position - down.position
+
+            if (vertical) {
+                // Up: the card comes out of the bar under your finger. (Down does nothing.)
+                if (total.y > 0f) return@awaitEachGesture
+                card.beginDrag(atQueue = true)
+                card.dragBy(-total.y, this)
+                var willOpen = false
+                drag(start.id) { change ->
+                    velocity.addPointerInputChange(change)
+                    total += change.positionChange()
+                    card.dragBy(-change.positionChange().y, this)
+                    change.consume()
+                    val now = card.wouldOpen(-total.y, this)
+                    if (now != willOpen) {
+                        willOpen = now
+                        haptics.performHapticFeedback(
+                            if (now) HapticFeedbackType.GestureThresholdActivate else HapticFeedbackType.SegmentTick,
+                        )
+                    }
+                }
+                card.endDrag(-velocity.calculateVelocity().y, this)
+                return@awaitEachGesture
+            }
+
+            var armed = BarSwipe.None
+            fun update() {
+                val now = when {
+                    total.x <= -armAt && nextAllowed -> BarSwipe.Next
+                    total.x >= armAt -> BarSwipe.Previous
+                    else -> BarSwipe.None
+                }
+                if (now != armed) {
+                    haptics.performHapticFeedback(
+                        if (now != BarSwipe.None) HapticFeedbackType.GestureThresholdActivate else HapticFeedbackType.SegmentTick,
+                    )
+                    armed = now
+                }
+            }
+            update()
+            drag(start.id) { change ->
+                velocity.addPointerInputChange(change)
+                total += change.positionChange()
+                change.consume()
+                update()
+            }
+
+            // Let go: what's armed happens; a quick flick counts too.
+            val fling = velocity.calculateVelocity()
+            val action = when {
+                armed != BarSwipe.None -> armed
+                fling.x < -1200f && total.x < -flickAt && nextAllowed -> BarSwipe.Next
+                fling.x > 1200f && total.x > flickAt -> BarSwipe.Previous
+                else -> BarSwipe.None
+            }
+            if (action == BarSwipe.None) return@awaitEachGesture
+            if (armed == BarSwipe.None) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+            direction = if (action == BarSwipe.Next) -1 else 1
+            if (action == BarSwipe.Next) next() else previous()
+            // Songs that change later on their own animate the usual way.
+            directionReset?.cancel()
+            directionReset = scope.launch {
+                delay(SONG_CHANGE_MS + 600L)
+                direction = 0
+            }
+        }
+    }
+    return BarGestures(modifier = modifier, directionState = { direction })
+}
+
