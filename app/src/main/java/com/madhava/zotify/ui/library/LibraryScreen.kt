@@ -383,3 +383,29 @@ private fun subtitleFor(viewModel: LibraryViewModel, section: LibrarySection, ar
     }
 }
 
+/** "New playlist", at the top of your playlists. */
+@Composable
+private fun NewPlaylistRow(onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .pressable(onClick = onClick, pressedScale = 0.985f)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(60.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(ZColors.Surface2)
+                .border(1.dp, ZColors.Hairline, RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(R.drawable.ic_add), contentDescription = null, tint = ZColors.TextPrimary, modifier = Modifier.size(30.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Text("New playlist", style = MaterialTheme.typography.titleMedium, color = ZColors.TextPrimary)
+    }
+}
+
