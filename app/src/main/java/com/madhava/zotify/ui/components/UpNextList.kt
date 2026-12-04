@@ -277,3 +277,148 @@ private fun Header(count: Int, shuffle: Boolean, accent: Color) {
     }
 }
 
+/**
+ * One song in Up next: cover, title, artist and a drag handle. Swipe it left to remove it:
+ * it slides over a red strip with a bin, and past the point of no return you feel a tick.
+ */
+@Composable
+private fun QueueRow(
+    entry: QueueEntry,
+    isLifted: () -> Boolean,
+    reorder: ReorderState,
+    canSwipe: () -> Boolean,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+    handleModifier: Modifier,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val swipe = remember { Animatable(0f) }
+    var width by remember { mutableFloatStateOf(1f) }
+    var pastThreshold by remember { mutableStateOf(false) }
+    val currentOnRemove by rememberUpdatedState(onRemove)
+    val shape = RoundedCornerShape(14.dp)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(ROW_HEIGHT)
+            .onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
+            .semantics {
+                customActions = listOf(CustomAccessibilityAction("Remove from queue") { currentOnRemove(); true })
+            },
+    ) {
+        // Behind the row: the red strip and bin that a left swipe reveals.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(vertical = 3.dp)
+                .graphicsLayer {
+                    val reveal = (-swipe.value / (width * REMOVE_THRESHOLD)).coerceIn(0f, 1f)
+                    alpha = if (swipe.value < 0f) (reveal * 1.6f).coerceAtMost(1f) else 0f
+                }
+                .clip(shape)
+                .background(ZColors.Error.copy(alpha = 0.22f)),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_delete),
+                contentDescription = null,
+                tint = ZColors.Error,
+                modifier = Modifier
+                    .padding(end = 12.dp)
+                    .size(24.dp)
+                    .graphicsLayer {
+                        val reveal = (-swipe.value / (width * REMOVE_THRESHOLD)).coerceIn(0f, 1f)
+                        val scale = 0.6f + 0.4f * reveal + if (reveal >= 1f) 0.12f else 0f
+                        scaleX = scale
+                        scaleY = scale
+                    },
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationX = swipe.value
+                    if (isLifted()) {
+                        translationY = reorder.offset
+                        val lift = reorder.lift.value
+                        scaleX = 1f + 0.025f * lift
+                        scaleY = 1f + 0.025f * lift
+                        shadowElevation = 14.dp.toPx() * lift
+                        this.shape = shape
+                    }
+                }
+                .clip(shape)
+                .drawBehind {
+                    // Solid while it's being swiped, so what's behind doesn't show through it;
+                    // while held it fades in and out with the lift, along with the shadow.
+                    val held = if (isLifted()) reorder.lift.value.coerceIn(0f, 1f) else 0f
+                    val solid = if (swipe.value != 0f) 1f else held
+                    if (solid > 0f) drawRect(ZColors.Surface3, alpha = solid)
+                }
+                .pointerInput(Unit) {
+                    swipeToRemove(
+                        swipe = swipe,
+                        width = { width },
+                        canSwipe = canSwipe,
+                        scope = scope,
+                        onThreshold = { past ->
+                            if (past != pastThreshold) {
+                                pastThreshold = past
+                                haptics.performHapticFeedback(
+                                    if (past) HapticFeedbackType.GestureThresholdActivate else HapticFeedbackType.SegmentTick,
+                                )
+                            }
+                        },
+                        onRemove = { currentOnRemove() },
+                    )
+                }
+                .pressable(onClick = onClick, pressedScale = 0.985f)
+                .padding(start = UP_NEXT_ROW_INSET),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CoverArt(coverArtId = entry.song.coverArtId, size = UP_NEXT_COVER, corner = 8.dp)
+            Spacer(Modifier.width(UP_NEXT_TEXT_GAP))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = entry.song.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = ZColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = entry.song.artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ZColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .then(handleModifier)
+                    // A tap on the handle does nothing (it's for dragging), rather than playing the song.
+                    .pointerInput(Unit) { detectTapGestures { } },
+                contentAlignment = Alignment.Center,
+            ) {
+                // Dim at rest, bright while held (decided while drawing, not rebuilt).
+                Icon(
+                    painter = painterResource(R.drawable.ic_drag_handle),
+                    contentDescription = "Drag to move",
+                    tint = ZColors.TextPrimary,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .graphicsLayer { alpha = 0.38f + 0.62f * reorder.lift.value.coerceIn(0f, 1f) * (if (isLifted()) 1f else 0f) },
+                )
+            }
+        }
+    }
+}
+
