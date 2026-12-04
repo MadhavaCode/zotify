@@ -32,3 +32,43 @@ data class DownloadGroup(
     val songs: List<Song>,
 )
 
+/** A song downloaded on its own. */
+@Serializable
+data class DownloadedSong(val song: Song, val addedAt: Long)
+
+/**
+ * Why each downloaded song is on the phone: downloaded on its own ([singles]), or as part of a
+ * downloaded album or playlist ([groups]), or both. A song's audio stays as long as anything
+ * here still has it, so removing one playlist never takes a song another one needs.
+ * Newest first, in both lists.
+ */
+@Serializable
+data class DownloadLibrary(
+    val groups: List<DownloadGroup> = emptyList(),
+    val singles: List<DownloadedSong> = emptyList(),
+) {
+    /** Every song something here has. */
+    @Transient
+    val ownedIds: Set<String> = buildSet {
+        singles.forEach { add(it.song.id) }
+        groups.forEach { group -> group.songs.forEach { add(it.id) } }
+    }
+
+    /** Every song here, by id (for its title, cover, length…). */
+    @Transient
+    val songsById: Map<String, Song> = buildMap {
+        groups.forEach { group -> group.songs.forEach { put(it.id, it) } }
+        singles.forEach { put(it.song.id, it.song) }
+    }
+
+    fun owns(songId: String) = songId in ownedIds
+
+    fun group(key: String): DownloadGroup? = groups.firstOrNull { it.key == key }
+
+    fun hasSingle(songId: String) = singles.any { it.song.id == songId }
+
+    /** All the songs in the order Downloads shows them (albums and playlists, then songs), each once. */
+    fun playOrder(): List<Song> =
+        (groups.flatMap { it.songs } + singles.map { it.song }).distinctBy { it.id }
+}
+
