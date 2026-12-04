@@ -100,3 +100,59 @@ fun DownloadBadge(songId: String) {
     }
 }
 
+/**
+ * The same mark for a downloaded album or playlist in Downloads: a ring filling while its
+ * songs download, solid once they're all on the phone, red if some couldn't download.
+ */
+@Composable
+fun CollectionDownloadBadge(download: CollectionDownload) {
+    val status = when (download.state) {
+        CollectionDownloadState.Done -> DownloadStatus.Done
+        CollectionDownloadState.Downloading -> DownloadStatus.Downloading
+        CollectionDownloadState.Partial -> if (download.anyFailed) DownloadStatus.Failed else DownloadStatus.Queued
+        CollectionDownloadState.None -> DownloadStatus.Queued
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        DownloadDot(status, download::progress, Modifier.size(13.dp))
+        Spacer(Modifier.width(6.dp))
+    }
+}
+
+/** [progress] is read only while drawing. */
+@Composable
+private fun DownloadDot(status: DownloadStatus, progress: () -> Float, modifier: Modifier) {
+    val accent = LocalAccent.current
+    // Done fills the ring in from the middle, with a little spring.
+    val fill = animateFloatAsState(
+        targetValue = if (status == DownloadStatus.Done) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow),
+        label = "downloadFill",
+    )
+    val shownProgress = rememberSmoothProgress(active = status == DownloadStatus.Downloading, progress)
+    val ringColor = when (status) {
+        DownloadStatus.Failed -> ZColors.Error
+        else -> ZColors.TextTertiary
+    }
+    Canvas(modifier) {
+        val stroke = 1.4.dp.toPx()
+        val radius = size.minDimension / 2f
+        val f = fill.value.coerceIn(0f, 1.2f)
+        if (f < 1f) {
+            drawCircle(ringColor.copy(alpha = ringColor.alpha * (1f - f.coerceAtMost(1f))), radius - stroke / 2f, style = Stroke(stroke))
+        }
+        if (status == DownloadStatus.Downloading || (status == DownloadStatus.Done && f < 1f)) {
+            drawProgressArc(accent, if (status == DownloadStatus.Done) 1f else shownProgress.value, stroke, inset = stroke / 2f)
+        }
+        if (status == DownloadStatus.Failed) {
+            // "!"
+            val c = center
+            drawLine(ZColors.Error, Offset(c.x, c.y - radius * 0.42f), Offset(c.x, c.y + radius * 0.1f), stroke, StrokeCap.Round)
+            drawCircle(ZColors.Error, stroke * 0.6f, Offset(c.x, c.y + radius * 0.42f))
+        }
+        if (f > 0f) {
+            drawCircle(accent, radius * f.coerceAtMost(1f))
+            drawDownArrow(Color.Black.copy(alpha = ((f - 0.4f) / 0.6f).coerceIn(0f, 1f)), radius * 0.95f, stroke * 1.05f)
+        }
+    }
+}
+
