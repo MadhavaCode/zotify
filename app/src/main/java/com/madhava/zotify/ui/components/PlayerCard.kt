@@ -208,3 +208,25 @@ private fun Scrim(controller: PlayerCardController) {
     )
 }
 
+/**
+ * Puts the card in the middle of the screen and tells [controller] where that is. The card
+ * is always built (so opening never waits for it), but while it's closed it's placed off
+ * screen, where it can't be seen or touched.
+ */
+@Composable
+private fun CenteredCard(controller: PlayerCardController, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = Modifier.fillMaxSize()) { measurables, constraints ->
+        val margin = CARD_MARGIN.roundToPx()
+        val width = minOf(constraints.maxWidth - margin * 2, 480.dp.roundToPx())
+        val card = measurables.first().measure(
+            Constraints(minWidth = width, maxWidth = width, maxHeight = constraints.maxHeight),
+        )
+        val x = (constraints.maxWidth - card.width) / 2
+        val y = (constraints.maxHeight - card.height) / 2
+        controller.cardRect = Rect(x.toFloat(), y.toFloat(), (x + card.width).toFloat(), (y + card.height).toFloat())
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            if (controller.shown) card.place(x, y) else card.place(x, constraints.maxHeight + card.height)
+        }
+    }
+}
+
