@@ -374,3 +374,130 @@ fun CollectionScreen(
     }
 }
 
+@Composable
+private fun Header(
+    modifier: Modifier,
+    /** How far the page has scrolled past the top, in pixels (read while drawing). */
+    coverScroll: () -> Float,
+    header: CollectionHeader,
+    route: Route,
+    accent: Color,
+    canPlay: Boolean,
+    shuffleOn: Boolean,
+    shuffleStarting: Boolean,
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit,
+    onOpenArtist: (String) -> Unit,
+    download: CollectionDownload?,
+    removeOnly: Boolean,
+    onDownload: () -> Unit,
+) {
+    Column(modifier.fillMaxWidth()) {
+        val round = header.kind == CollectionKind.Artist
+        val size = if (round) 210.dp else 236.dp
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp)
+                // As the page scrolls, the art drifts up slower than the page, sinking back
+                // a little and fading, so the title slides over it.
+                .graphicsLayer {
+                    val scrolled = coverScroll()
+                    val k = (scrolled / size.toPx()).coerceIn(0f, 1f)
+                    translationY = scrolled * 0.45f
+                    val scale = 1f - 0.12f * k
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = (1f - k * 1.2f).coerceIn(0f, 1f)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            val shape = RoundedCornerShape(if (round) size / 2 else 14.dp)
+            val shadow = Modifier.shadow(
+                elevation = 30.dp,
+                shape = shape,
+                ambientColor = accent,
+                spotColor = accent,
+            )
+            if (route is Route.Genre) {
+                TileArt(color = genreColor(route.name), icon = R.drawable.ic_genre, modifier = shadow.size(size).clip(shape))
+            } else if (header.kind == CollectionKind.Liked) {
+                TileArt(color = accent, icon = R.drawable.ic_favorite, modifier = shadow.size(size).clip(shape))
+            } else if (route == Route.Downloads) {
+                TileArt(color = accent, icon = R.drawable.ic_download, modifier = shadow.size(size).clip(shape))
+            } else {
+                CoverArt(
+                    coverArtId = header.coverArtId,
+                    size = size,
+                    corner = if (round) size / 2 else 14.dp,
+                    pixelSize = CoverSize.LARGE,
+                    version = header.coverVersion,
+                    placeholder = when (header.kind) {
+                        CollectionKind.Artist -> R.drawable.ic_person
+                        CollectionKind.Playlist -> R.drawable.ic_queue_music
+                        else -> R.drawable.ic_album
+                    },
+                    modifier = shadow,
+                )
+            }
+        }
+        Column(Modifier.padding(start = ScreenGutter, end = ScreenGutter, top = 24.dp)) {
+            Text(
+                text = header.title,
+                style = MaterialTheme.typography.displaySmall,
+                color = ZColors.TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val artistId = header.artistId
+            if (header.artistName != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = header.artistName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = ZColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (artistId != null) Modifier.pressable(onClick = { onOpenArtist(artistId) }) else Modifier,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = header.details,
+                style = MaterialTheme.typography.bodySmall,
+                color = ZColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (canPlay || download != null) {
+                Spacer(Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (canPlay) {
+                        PrimaryButton(
+                            text = "Play",
+                            icon = R.drawable.ic_play_arrow,
+                            onClick = onPlay,
+                            modifier = Modifier.weight(1f),
+                        )
+                        ShuffleButton(
+                            on = shuffleOn,
+                            loading = shuffleStarting,
+                            onClick = onShuffle,
+                            quiet = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (download != null) {
+                        DownloadButton(
+                            download = download,
+                            onClick = onDownload,
+                            contentDescription = if (removeOnly) "Remove from Downloads" else null,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
