@@ -101,3 +101,45 @@ class CoverStore(private val directory: File) {
     }
 }
 
+/** Answers requests for the covers of downloaded songs from the phone, before the network is tried. */
+class LocalCoverInterceptor(private val covers: CoverStore) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val url = request.url
+        if (url.host == SubsonicUrls.HOST && url.encodedPath.endsWith("/getCoverArt") &&
+            request.tag(CoverStore.CoverFetch::class.java) == null
+        ) {
+            val id = url.queryParameter("id")
+            val file = id?.let { covers.find(it, url.queryParameter("size")?.toIntOrNull()) }
+            // Read whole (covers are small), so a cover removed meanwhile can't cut it short.
+            val bytes = file?.let { runCatching { it.readBytes() }.getOrNull() }?.takeIf { it.isNotEmpty() }
+            if (bytes != null) {
+                // A playlist's cover changes with its songs ("rev"): the server's is the one to
+                // show, and the stored one only stands in when the server can't be reached.
+                if (url.queryParameter("rev") == null) return stored(request, bytes)
+                val response = try {
+                    chain.proceed(request)
+                } catch (e: IOException) {
+                    return stored(request, bytes)
+                }
+                if (response.isSuccessful) return response
+                response.close()
+                return stored(request, bytes)
+            }
+        }
+        return chain.proceed(request)
+    }
+
+    private fun stored(request: okhttp3.Request, bytes: ByteArray): Response = Response.Builder()
+        .request(request)
+        .protocol(Protocol.HTTP_1_1)
+        .code(200)
+        .message("OK")
+        .body(bytes.toResponseBody(IMAGE))
+        .build()
+
+    private companion object {
+        // Decoders read the real format from the file itself.
+        val IMAGE = "image/jpeg".toMediaType()
+    }
+}
