@@ -529,3 +529,26 @@ private fun DownloadedGroupRow(group: DownloadGroup, accent: Color, onClick: () 
     )
 }
 
+/** Art for a page without a cover (a genre, Liked Songs): [color], deepening toward the corner, with [icon]. */
+@Composable
+private fun TileArt(color: Color, @DrawableRes icon: Int, modifier: Modifier = Modifier, iconSize: Dp = 84.dp) {
+    Box(
+        modifier.drawBehind {
+            drawRect(
+                Brush.linearGradient(
+                    listOf(color, lerp(color, Color.Black, 0.55f)),
+                    start = Offset.Zero,
+                    end = Offset(size.width, size.height),
+                ),
+            )
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.9f),
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
