@@ -501,3 +501,31 @@ private fun Header(
     }
 }
 
+/**
+ * An album or playlist in Downloads, as one row: its cover and name, and a mark for how its
+ * download stands (filling while its songs download, solid once they're all on the phone).
+ */
+@Composable
+private fun DownloadedGroupRow(group: DownloadGroup, accent: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val download = rememberCollectionDownload(group.songs, key = null)
+    MediaRow(
+        coverArtId = group.coverArtId,
+        title = group.title,
+        subtitle = when (group.kind) {
+            GroupKind.Album -> listOfNotNull("Album", group.subtitle?.takeIf { it.isNotBlank() } ?: songCount(group.songs.size))
+                .joinToString(" · ")
+            GroupKind.Playlist, GroupKind.Liked -> "Playlist · ${songCount(group.songs.size)}"
+        },
+        onClick = onClick,
+        modifier = modifier,
+        placeholder = if (group.kind == GroupKind.Album) R.drawable.ic_album else R.drawable.ic_queue_music,
+        coverVersion = group.coverVersion,
+        art = if (group.kind == GroupKind.Liked) {
+            { TileArt(color = accent, icon = R.drawable.ic_favorite, iconSize = 28.dp, modifier = Modifier.size(60.dp).clip(RoundedCornerShape(8.dp))) }
+        } else {
+            null
+        },
+        badge = download?.let { { CollectionDownloadBadge(it) } },
+    )
+}
+
