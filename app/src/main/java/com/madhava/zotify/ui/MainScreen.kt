@@ -340,3 +340,30 @@ fun MainScreen(container: AppContainer, credentials: Credentials, viewModel: Mai
     }
 }
 
+/**
+ * Messages float just above the mini player (or the tab bar), or, while the player card is
+ * open, near the bottom of the screen over it. Reads the card's state itself, so opening the
+ * card doesn't redo the screen.
+ */
+@Composable
+private fun FloatingToast(main: MainViewModel, card: PlayerCardController, showMiniPlayer: Boolean, navBottom: Dp) {
+    val lift by animateDpAsState(
+        targetValue = if (card.shown) {
+            navBottom + 20.dp
+        } else {
+            navBottom + BottomBarHeight + (if (showMiniPlayer) MINI_PLAYER_ROOM else 0.dp) + 8.dp
+        },
+        animationSpec = Motion.settle(Dp.VisibilityThreshold),
+        label = "toastLift",
+    )
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        Toast(
+            message = main.toast,
+            onShown = main::toastShown,
+            modifier = Modifier
+                .padding(horizontal = 10.dp)
+                .offset { IntOffset(0, -lift.roundToPx()) },
+        )
+    }
+}
+
