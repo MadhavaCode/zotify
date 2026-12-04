@@ -367,3 +367,101 @@ private fun FloatingToast(main: MainViewModel, card: PlayerCardController, showM
     }
 }
 
+/** The mini player's height with the room under it. */
+private val MINI_PLAYER_ROOM = 78.dp
+
+/** How solid the black behind the player is (the tab bar itself is fully solid). */
+private const val BOTTOM_ALPHA = 0.94f
+
+@Composable
+private fun Screen(
+    entry: BackStackEntry,
+    container: AppContainer,
+    credentials: Credentials,
+    main: MainViewModel,
+    playerState: PlayerState,
+    queueSource: QueueSource,
+    shuffleStarting: Boolean,
+    likedCount: Int,
+    bottomPadding: Dp,
+) {
+    val navigator = main.navigator
+    when (val route = entry.route) {
+        Route.Home -> {
+            val vm = viewModel { HomeViewModel(container.repository, container.player, main::showError) }
+            HomeScreen(
+                viewModel = vm,
+                playerState = playerState,
+                queueSource = queueSource,
+                shuffleStarting = shuffleStarting,
+                username = credentials.username,
+                server = credentials.serverUrl,
+                onSongMore = { song -> main.playlistActions.openSongMenu(song) },
+                onOpenAlbum = { id -> navigator.open(Route.Album(id)) },
+                onOpenDownloads = { navigator.open(Route.Downloads) },
+                onSignOut = main::signOut,
+                bottomPadding = bottomPadding,
+                scrollToTop = navigator.scrollToTop,
+            )
+        }
+        Route.Library -> {
+            val vm = viewModel { LibraryViewModel(container.repository, container.playlists, main::showError) }
+            LibraryScreen(
+                viewModel = vm,
+                onOpen = navigator::open,
+                onNewPlaylist = { main.playlistActions.startNewPlaylist() },
+                likedCount = likedCount,
+                onSignOut = main::signOut,
+                bottomPadding = bottomPadding,
+                scrollToTop = navigator.scrollToTop,
+            )
+        }
+        is Route.Album, is Route.Artist, is Route.Playlist, is Route.Genre, Route.Liked, Route.Downloads,
+        is Route.DownloadedCollection -> {
+            val vm = viewModel {
+                CollectionViewModel(
+                    route,
+                    container.repository,
+                    container.player,
+                    container.playlists,
+                    container.favorites,
+                    container.downloads,
+                    main::showError,
+                )
+            }
+            CollectionScreen(
+                viewModel = vm,
+                route = route,
+                playerState = playerState,
+                queueSource = queueSource,
+                shuffleStarting = shuffleStarting,
+                onOpen = navigator::open,
+                onSongMore = main.playlistActions::openSongMenu,
+                onPlaylistMenu = main.playlistActions::openPlaylistMenu,
+                onDownload = main.playlistActions::downloadCollection,
+                onRemoveDownloads = main.playlistActions::startRemoveDownloads,
+                onBack = { navigator.back() },
+                onSignOut = main::signOut,
+                bottomPadding = bottomPadding,
+            )
+        }
+    }
+}
+
+/** Asks for the notification permission once, the first time music starts. */
+@Composable
+private fun AskForNotificationsWhenMusicStarts(playing: Boolean) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val context = LocalContext.current
+    var asked by rememberSaveable { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(playing) {
+        if (!playing || asked) return@LaunchedEffect
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            asked = true
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}
