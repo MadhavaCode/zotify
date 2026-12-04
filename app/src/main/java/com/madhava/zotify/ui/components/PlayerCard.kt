@@ -469,3 +469,31 @@ private fun CardContent(
     }
 }
 
+/** The bar's own look fades out over this much of the opening. */
+private const val GHOST_FADE = 0.12f
+
+/** Shows or hides Up next. Lit in the accent color while Up next is showing. */
+@Composable
+private fun QueueButton(active: () -> Boolean, animate: () -> Boolean, onClick: () -> Unit) {
+    val accent = LocalAccent.current
+    val active = active()
+    val spec = if (animate()) tween<Color>(220) else snap()
+    val tint by animateColorAsState(if (active) accent else ZColors.TextSecondary, spec, label = "queueTint")
+    val fill by animateColorAsState(if (active) accent.copy(alpha = 0.16f) else Color.Transparent, spec, label = "queueFill")
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .pressable(onClick = onClick, pressedScale = 0.86f, haptic = HapticFeedbackType.ContextClick)
+            .clip(CircleShape)
+            .background(fill),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_queue_music),
+            contentDescription = if (active) "Hide Up next" else "Show Up next",
+            tint = tint,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
