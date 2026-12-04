@@ -186,3 +186,25 @@ fun PlayerCard(
  * frame of opening has almost nothing to do.
  */
 
+/** Back from Up next goes to the player; back from the player folds the card away. */
+@Composable
+private fun CardBackHandler(controller: PlayerCardController) {
+    BackHandler(enabled = controller.shown) {
+        if (controller.queueMode) controller.showQueue(false) else controller.close()
+    }
+}
+
+/** The dim behind the card: deepens as it opens. Only touchable while the card is out. */
+@Composable
+private fun Scrim(controller: PlayerCardController) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = SCRIM_ALPHA * controller.progress.value.coerceIn(0f, 1f) }
+            .background(Color.Black)
+            .then(
+                if (controller.shown) Modifier.pointerInput(Unit) { detectTapGestures { controller.close() } } else Modifier,
+            ),
+    )
+}
+
