@@ -409,3 +409,32 @@ private fun NewPlaylistRow(onClick: () -> Unit) {
     }
 }
 
+/** "Liked Songs", pinned under "New playlist": a heart on the accent color. */
+@Composable
+private fun LikedSongsRow(count: Int, onClick: () -> Unit) {
+    val accent = LocalAccent.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .pressable(onClick = onClick, pressedScale = 0.985f)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(60.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Brush.linearGradient(listOf(accent, lerp(accent, Color.Black, 0.55f)))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(R.drawable.ic_favorite), contentDescription = null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(28.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column {
+            Text("Liked Songs", style = MaterialTheme.typography.titleMedium, color = ZColors.TextPrimary)
+            Text("Playlist · ${songCount(count)}", style = MaterialTheme.typography.bodySmall, color = ZColors.TextSecondary)
+        }
+    }
+}
+
