@@ -248,3 +248,32 @@ fun UpNextList(
     }
 }
 
+/** "Up next · 312 songs", with "Shuffling" on the right while shuffle is on. */
+@Composable
+private fun Header(count: Int, shuffle: Boolean, accent: Color) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .padding(horizontal = UP_NEXT_ROW_INSET),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Up next", style = MaterialTheme.typography.titleSmall, color = ZColors.TextPrimary)
+        if (count > 0) {
+            Text(
+                text = "  ·  ${songCount(count)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = ZColors.TextTertiary,
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        AnimatedVisibility(visible = shuffle, enter = fadeIn(), exit = fadeOut()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_shuffle), contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Shuffling", style = MaterialTheme.typography.labelMedium, color = accent)
+            }
+        }
+    }
+}
+
