@@ -422,3 +422,61 @@ private fun QueueRow(
     }
 }
 
+/** How far (of the row's width) a left swipe must go to remove the song. */
+private const val REMOVE_THRESHOLD = 0.4f
+
+/**
+ * Swipe left to remove. Only a clearly sideways drag counts, so scrolling the list up and
+ * down never catches a row. Past [REMOVE_THRESHOLD] (or with a quick flick) the row slides
+ * off and [onRemove] runs; otherwise it springs back.
+ */
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.swipeToRemove(
+    swipe: Animatable<Float, *>,
+    width: () -> Float,
+    canSwipe: () -> Boolean,
+    scope: CoroutineScope,
+    onThreshold: (Boolean) -> Unit,
+    onRemove: () -> Unit,
+) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        var sideways = false
+        val start = awaitTouchSlopOrCancellation(down.id) { change, over ->
+            if (abs(over.x) > abs(over.y) * 1.3f) {
+                sideways = true
+                change.consume()
+            }
+        }
+        // Not while another row is being dragged.
+        if (start == null || !sideways || !canSwipe()) return@awaitEachGesture
+        val velocity = VelocityTracker()
+        velocity.addPointerInputChange(start)
+        var offset = swipe.value + start.positionChange().x
+        val ok = horizontalDrag(start.id) { change ->
+            velocity.addPointerInputChange(change)
+            val dx = change.positionChange().x
+            // A right swipe does nothing: let it give only a little.
+            offset += if (offset + dx > 0f) dx * 0.15f else dx
+            change.consume()
+            scope.launch { swipe.snapTo(offset) }
+            onThreshold(-offset >= width() * REMOVE_THRESHOLD)
+        }
+        val flingX = velocity.calculateVelocity().x
+        val remove = ok && offset < 0f && (-offset >= width() * REMOVE_THRESHOLD || (flingX < -1400f && -offset > 24.dp.toPx()))
+        scope.launch {
+            if (remove) {
+                // Off it goes at the speed your finger was moving (and never slower than a
+                // brisk exit), so the motion carries straight on rather than pausing.
+                val speed = maxOf(-flingX, 600.dp.toPx())
+                val distance = width() + swipe.value
+                val millis = (distance / speed * 1000f).toInt().coerceIn(60, 240)
+                swipe.animateTo(-width(), tween(millis, easing = LinearEasing))
+                onRemove()
+            } else {
+                onThreshold(false)
+                swipe.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium))
+            }
+        }
+    }
+}
+
