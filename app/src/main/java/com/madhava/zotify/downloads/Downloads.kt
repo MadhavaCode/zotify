@@ -82,3 +82,25 @@ data class DownloadSummary(
     val storageFull: Boolean = false,
 )
 
+/** What came of asking for downloads. */
+sealed interface DownloadResult {
+    /** Added to Downloads; [count] songs are on their way (0: they were all on the phone already). */
+    data class Started(val count: Int) : DownloadResult
+
+    /** It's all in Downloads already. */
+    data object AlreadyDownloaded : DownloadResult
+
+    /** Not enough room on the phone for them. */
+    data object NoSpace : DownloadResult
+
+    /** Downloads are still being read from disk (the first moment after the app starts). */
+    data object NotReady : DownloadResult
+}
+
+/**
+ * What's kept with each download, inside Media3's record: the song itself, and when and in
+ * what order it was asked for. (Which albums and playlists it belongs to is in the library.)
+ */
+@Serializable
+private class DownloadInfo(val song: Song, val batch: Long, val order: Int)
+
