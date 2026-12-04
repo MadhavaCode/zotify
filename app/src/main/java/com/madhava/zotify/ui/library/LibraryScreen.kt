@@ -228,3 +228,99 @@ private fun Modifier.gridTilePadding(index: Int) =
         padding(start = 8.dp, end = ScreenGutter, bottom = 26.dp)
     }
 
+private fun LazyGridScope.sectionContent(
+    viewModel: LibraryViewModel,
+    section: LibrarySection,
+    artistQuery: String,
+    onOpen: (Route) -> Unit,
+    onNewPlaylist: () -> Unit,
+    likedCount: Int,
+    onSignOut: () -> Unit,
+) {
+    val loader = viewModel.loader(section)
+    val state = loader.state
+    val error = state.error
+    when {
+        // Pinned at the top, and always there (Downloads works with no connection).
+        section == LibrarySection.Playlists -> {
+            fullWidth("newPlaylist") { NewPlaylistRow(onClick = onNewPlaylist) }
+            fullWidth("liked") { LikedSongsRow(count = likedCount, onClick = { onOpen(Route.Liked) }) }
+            fullWidth("downloads") { DownloadsRow(onClick = { onOpen(Route.Downloads) }) }
+            when {
+                error != null -> fullWidth("error-$section") {
+                    ErrorView(error, onRetry = loader::retry, onSignOut = onSignOut)
+                }
+                !state.loaded -> fullWidth("loading-$section") { SongRowSkeletons(count = 6) }
+                state.items.isEmpty() -> fullWidth("empty-$section") { EmptySection(section, onRetry = loader::refresh) }
+                else -> viewModel.playlists.state.items.forEach { playlist ->
+                    fullWidth("pl-${playlist.id}") {
+                        MediaRow(
+                            coverArtId = playlist.coverArtId,
+                            title = playlist.name,
+                            subtitle = "Playlist · ${songCount(playlist.songCount)}",
+                            placeholder = R.drawable.ic_queue_music,
+                            coverVersion = playlist.changed,
+                            onClick = { onOpen(Route.Playlist(playlist.id)) },
+                        )
+                    }
+                }
+            }
+        }
+        error != null -> fullWidth("error-$section") {
+            ErrorView(error, onRetry = loader::retry, onSignOut = onSignOut)
+        }
+        !state.loaded -> fullWidth("loading-$section") {
+            when (section) {
+                LibrarySection.Albums, LibrarySection.Genres -> GridSkeletons()
+                else -> SongRowSkeletons()
+            }
+        }
+        state.items.isEmpty() -> fullWidth("empty-$section") { EmptySection(section, onRetry = loader::refresh) }
+        else -> when (section) {
+            LibrarySection.Playlists -> Unit // handled above
+            LibrarySection.Albums -> {
+                itemsIndexed(viewModel.albums.state.items, key = { _, album -> "al-${album.id}" }) { index, album ->
+                    AlbumTile(
+                        album = album,
+                        onClick = { onOpen(Route.Album(album.id)) },
+                        modifier = Modifier.gridTilePadding(index),
+                    )
+                }
+                if (state.loadingMore) fullWidth("albums-more") { LoadingMore() }
+            }
+            LibrarySection.Artists -> {
+                val artists = matchingArtists(viewModel, artistQuery)
+                if (artists.isEmpty()) {
+                    fullWidth("noArtists") {
+                        MessageView(
+                            icon = R.drawable.ic_search_off,
+                            title = "No results",
+                            message = "No artist matches “$artistQuery”.",
+                        )
+                    }
+                }
+                artists.forEach { artist ->
+                    fullWidth("ar-${artist.id}") {
+                        MediaRow(
+                            coverArtId = artist.coverArtId,
+                            title = artist.name,
+                            subtitle = if (artist.albumCount == 1) "Artist · 1 album" else "Artist · ${artist.albumCount} albums",
+                            round = true,
+                            placeholder = R.drawable.ic_person,
+                            onClick = { onOpen(Route.Artist(artist.id)) },
+                        )
+                    }
+                }
+            }
+            LibrarySection.Genres -> itemsIndexed(viewModel.genres.state.items, key = { _, genre -> "g-${genre.name}" }) { index, genre ->
+                GenreCard(
+                    name = genre.name,
+                    songs = genre.songCount,
+                    onClick = { onOpen(Route.Genre(genre.name, genre.songCount)) },
+                    modifier = Modifier.gridTilePadding(index).fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
