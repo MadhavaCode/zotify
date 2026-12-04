@@ -160,3 +160,28 @@ fun MiniPlayer(
     }
 }
 
+/**
+ * The bar's look, still and untouchable, for the player card to lay over itself while it's
+ * still bar-sized: the first frame of opening looks exactly like the bar. Without [showSong]
+ * it's only the buttons and progress line (the card shows the same cover and title itself).
+ */
+@Composable
+fun MiniPlayerGhost(state: PlayerState, progress: () -> Float, showSong: () -> Boolean, modifier: Modifier = Modifier) {
+    val nowPlaying = state.nowPlaying ?: return
+    Column(modifier) {
+        MiniPlayerContent(
+            state = state,
+            nowPlaying = nowPlaying,
+            progress = progress,
+            ticking = false,
+            scrollTitle = false,
+            direction = 0,
+            interactive = false,
+            showSong = showSong,
+            onPlayPause = {},
+            onNext = {},
+            onPrevious = {},
+        )
+    }
+}
+
