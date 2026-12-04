@@ -137,3 +137,206 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 }
 
+/**
+ * The signed-in app: the current screen, and along the bottom the mini player and the
+ * Home / Library tab bar. The tab bar keeps songs clear of the phone's own navigation buttons.
+ */
+@Composable
+fun MainScreen(container: AppContainer, credentials: Credentials, viewModel: MainViewModel) {
+    val navigator = viewModel.navigator
+    val playerState by container.player.state.collectAsStateWithLifecycle()
+    val queueSource by container.queue.source.collectAsStateWithLifecycle()
+    val shuffleStarting by container.queue.starting.collectAsStateWithLifecycle()
+    val likedIds by container.favorites.ids.collectAsStateWithLifecycle()
+    val upNextActions = remember(container) {
+        UpNextActions(
+            onPlay = container.queue::playUpNext,
+            onMove = container.queue::moveUpNext,
+            onRemove = container.queue::removeUpNext,
+            onUndo = container.queue::undoRemove,
+        )
+    }
+
+    // Problems while feeding the queue (e.g. shuffle couldn't reach the server).
+    LaunchedEffect(Unit) {
+        container.queue.errors.collect(viewModel::showError)
+    }
+    // Songs skipped because they aren't downloaded and there's no connection.
+    LaunchedEffect(Unit) {
+        container.queue.notices.collect { viewModel.show(ToastMessage(it, isError = false)) }
+    }
+    // A downloaded album or playlist taken out of Downloads: its page (opened from there) closes.
+    LaunchedEffect(Unit) {
+        combine(container.downloads.ready, container.downloads.library) { ready, library -> ready to library }
+            .collect { (ready, library) ->
+                if (!ready) return@collect
+                navigator.closeWhere { it is Route.DownloadedCollection && library.group(it.key) == null }
+            }
+    }
+    // Your liked songs (for the hearts), fetched once you're in; a like that failed to save.
+    LaunchedEffect(Unit) {
+        container.favorites.refresh()
+        container.favorites.errors.collect(viewModel::showError)
+    }
+    AskForNotificationsWhenMusicStarts(playing = playerState.playWhenReady)
+
+    BackHandler(enabled = navigator.depth > 1 || navigator.tab != Tab.Home) {
+        navigator.back()
+    }
+
+    val showMiniPlayer = playerState.nowPlaying != null
+    // The player card, which grows out of the mini player (tap it, or pull it up).
+    val cardScope = rememberCoroutineScope()
+    val card = remember { PlayerCardController(cardScope) }
+    LaunchedEffect(showMiniPlayer) { if (!showMiniPlayer) card.reset() }
+    // Fully open and still: what's behind it holds still and is kept as one picture.
+    val covered = card.settled
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // Room at the bottom of every list for the tab bar and mini player.
+    val bottomPadding = navBottom + BottomBarHeight + (if (showMiniPlayer) 80.dp else 0.dp) + 36.dp
+
+    CompositionLocalProvider(LocalDownloads provides container.downloads) {
+    Box(Modifier.fillMaxSize().background(ZColors.Black)) {
+        // Everything behind the player card. While the card is open it holds still and is
+        // kept as one finished picture, so the card's animations only redraw the card.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    compositingStrategy = if (covered) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                },
+        ) {
+            CompositionLocalProvider(LocalCovered provides covered) {
+                val saveableState = rememberSaveableStateHolder()
+                val entry = navigator.current
+
+                AnimatedContent(
+                    targetState = entry,
+                    contentKey = { it.id },
+                    transitionSpec = {
+                        // Pages are always solid: nothing is ever see-through, so there's never a
+                        // double image. Going deeper, the new page slides in over the old one,
+                        // which drifts back and darkens into the black behind it; going back, the
+                        // top page slides away and the one below comes back up out of the dark.
+                        // Springs, so a tap mid-way carries on smoothly from wherever it is.
+                        val travel = Motion.page(IntOffset.VisibilityThreshold)
+                        when (navigator.lastMove) {
+                            // Tabs: a clean fade-through. The old one is gone before the new one rises in.
+                            Navigator.Move.Tab ->
+                                (fadeIn(Motion.fadeIn(220, delayMillis = 90)) + scaleIn(Motion.fadeIn(300, delayMillis = 90), initialScale = 0.97f)) togetherWith
+                                    fadeOut(tween(90, easing = LinearEasing))
+                            Navigator.Move.Forward ->
+                                slideInHorizontally(travel) { it } togetherWith
+                                    (slideOutHorizontally(travel) { -it / 4 } + fadeOut(tween(220, easing = FastOutLinearInEasing), targetAlpha = 0.25f))
+                            Navigator.Move.Back ->
+                                ((slideInHorizontally(travel) { -it / 4 } + fadeIn(tween(220, easing = LinearOutSlowInEasing), initialAlpha = 0.25f)) togetherWith
+                                    slideOutHorizontally(travel) { it })
+                                    .apply { targetContentZIndex = -1f }
+                        }
+                    },
+                    label = "screens",
+                    modifier = Modifier.fillMaxSize(),
+                ) { shown ->
+                    // Once a screen has left for good (popped), let its data and scroll position go.
+                    DisposableEffect(shown) {
+                        onDispose {
+                            if (!navigator.contains(shown)) {
+                                shown.viewModelStore.clear()
+                                saveableState.removeState(shown.id)
+                            }
+                        }
+                    }
+                    saveableState.SaveableStateProvider(shown.id) {
+                        CompositionLocalProvider(LocalViewModelStoreOwner provides shown) {
+                            Screen(
+                                entry = shown,
+                                container = container,
+                                credentials = credentials,
+                                main = viewModel,
+                                playerState = playerState,
+                                queueSource = queueSource,
+                                shuffleStarting = shuffleStarting,
+                                likedCount = likedIds.size,
+                                bottomPadding = bottomPadding,
+                            )
+                        }
+                    }
+                }
+
+                // The bottom: songs fade out above the player, then the player and tab bar sit on solid
+                // black, so nothing shows between them and the phone's own buttons.
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, ZColors.Black.copy(alpha = BOTTOM_ALPHA)))),
+                    )
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(ZColors.Black.copy(alpha = BOTTOM_ALPHA)),
+                    ) {
+                        // Rises into place as the room for it opens; sinks away the same way.
+                        AnimatedVisibility(
+                            visible = showMiniPlayer,
+                            enter = expandVertically(Motion.settle(IntSize.VisibilityThreshold), expandFrom = Alignment.Top) +
+                                slideInVertically(Motion.pop(IntOffset.VisibilityThreshold)) { it / 2 } +
+                                fadeIn(Motion.fadeIn()),
+                            exit = shrinkVertically(Motion.settle(IntSize.VisibilityThreshold), shrinkTowards = Alignment.Top) +
+                                slideOutVertically(tween(220, easing = Motion.EmphasizedAccelerate)) { it / 2 } +
+                                fadeOut(Motion.fadeOut()),
+                        ) {
+                            MiniPlayer(
+                                state = playerState,
+                                progress = container.player::progress,
+                                onPlayPause = container.player::togglePlayPause,
+                                onNext = container.player::skipToNext,
+                                onPrevious = container.player::skipToPrevious,
+                                card = card,
+                                modifier = Modifier.padding(horizontal = 8.dp).padding(bottom = 4.dp),
+                            )
+                        }
+                        BottomBar(
+                            current = navigator.tab,
+                            onSelect = navigator::select,
+                            modifier = Modifier
+                                .background(ZColors.Black)
+                                .navigationBarsPadding(),
+                        )
+                    }
+                }
+            }
+        }
+
+        PlayerCard(
+            controller = card,
+            state = playerState,
+            barProgress = container.player::progress,
+            positionMs = container.player::positionMs,
+            durationMs = container.player::durationMs,
+            onSeek = container.player::seekTo,
+            onPlayPause = container.player::togglePlayPause,
+            onNext = container.player::skipToNext,
+            onPrevious = container.player::skipToPrevious,
+            liked = playerState.nowPlaying?.songId?.let { it in likedIds } == true,
+            onToggleLike = { playerState.nowPlaying?.songId?.let(container.favorites::toggle) },
+            onToggleDownload = { container.player.currentSong()?.let { viewModel.playlistActions.toggleDownload(it) } },
+            upNext = container.queue.upNext,
+            upNextActions = upNextActions,
+        )
+
+        // Above everything, the player card included.
+        PlaylistOverlays(
+            actions = viewModel.playlistActions,
+            isLiked = { it in likedIds },
+            onToggleLike = { song ->
+                val liked = container.favorites.toggle(song.id)
+                viewModel.show(ToastMessage(if (liked) "Added to Liked Songs" else "Removed from Liked Songs", isError = false))
+            },
+        )
+        FloatingToast(viewModel, card, showMiniPlayer, navBottom)
+    }
+    }
+}
+
