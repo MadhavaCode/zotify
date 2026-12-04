@@ -201,3 +201,30 @@ fun LibraryScreen(
     }
 }
 
+/**
+ * One full-width row. Rows fade in as they arrive and out as they go, and glide when the
+ * list shifts: switching pills cross-fades one list into the next, and filtering artists
+ * closes the gaps smoothly.
+ */
+private fun LazyGridScope.fullWidth(key: String, content: @Composable () -> Unit) {
+    item(key = key, span = { GridItemSpan(maxLineSpan) }) {
+        Box(
+            Modifier.animateItem(
+                fadeInSpec = Motion.fadeIn(300),
+                placementSpec = Motion.settle(IntOffset.VisibilityThreshold),
+                fadeOutSpec = Motion.fadeOut(120),
+            ),
+        ) {
+            content()
+        }
+    }
+}
+
+/** Two tiles per row with even gutters: [index] says which side this one is on. */
+private fun Modifier.gridTilePadding(index: Int) =
+    if (index % 2 == 0) {
+        padding(start = ScreenGutter, end = 8.dp, bottom = 26.dp)
+    } else {
+        padding(start = 8.dp, end = ScreenGutter, bottom = 26.dp)
+    }
+
