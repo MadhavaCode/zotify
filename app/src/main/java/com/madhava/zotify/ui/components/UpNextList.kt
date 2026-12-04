@@ -527,3 +527,188 @@ private fun UndoPill(removed: RemovedEntry?, onUndo: (RemovedEntry) -> Unit, mod
     }
 }
 
+/** Fades the list out over [top] and [bottom] at its edges, so rows melt away instead of being cut. */
+private fun Modifier.verticalFadingEdges(top: Dp, bottom: Dp) = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val h = size.height
+        if (h <= 0f) return@drawWithContent
+        val t = (top.toPx() / h).coerceIn(0f, 0.5f)
+        val b = (bottom.toPx() / h).coerceIn(0f, 0.5f)
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color.Transparent,
+                t to Color.Black,
+                1f - b to Color.Black,
+                1f to Color.Transparent,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
+/**
+ * Drag-to-reorder for the list. While you drag, the rows are shown in [order] (a copy that
+ * changes as the row passes its neighbours, so they glide out of the way); the queue itself
+ * changes once, when you let go. Near the top or bottom the list scrolls on its own.
+ */
+@Stable
+private class ReorderState(
+    private val listState: LazyListState,
+    private val scope: CoroutineScope,
+    private val haptics: HapticFeedback,
+    private val edgePx: Float,
+    private val speedPxPerSecond: Float,
+) {
+    /** The row being dragged (or settling back into place after you let go). */
+    var draggingKey by mutableStateOf<Long?>(null)
+        private set
+
+    /** How far the dragged row is from its place in the list. */
+    var offset by mutableFloatStateOf(0f)
+        private set
+
+    /** 0 to 1: how "picked up" the dragged row looks. */
+    val lift = Animatable(0f)
+
+    /** The order shown while dragging; null otherwise. */
+    var order by mutableStateOf<List<QueueEntry>?>(null)
+        private set
+
+    private var startPosition = -1
+    private var settleJob: Job? = null
+    /** The move to make once the dropped row has settled (or right away, if a new drag starts). */
+    private var pendingMove: (() -> Unit)? = null
+    private var scrollJob: Job? = null
+    private var scrollSpeed = 0f
+
+    fun start(key: Long, entries: () -> List<QueueEntry>) {
+        // Still settling from the last drag: make that move now, then start afresh.
+        settleJob?.cancel()
+        settleJob = null
+        commitPending()
+        val queue = entries()
+        val position = queue.indexOfFirst { it.key == key }
+        if (position < 0) return
+        startPosition = position
+        order = queue
+        offset = 0f
+        draggingKey = key
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        scope.launch { lift.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium)) }
+    }
+
+    fun drag(dy: Float) {
+        if (draggingKey == null) return
+        offset += dy
+        swapIfPassed()
+        updateAutoScroll()
+    }
+
+    /**
+     * Let go: the row springs into its slot, and only then does the queue change. Changing
+     * the queue takes the player a moment, so it happens once nothing is moving.
+     */
+    fun end(entries: () -> List<QueueEntry>, onMove: (Int, Int) -> Unit) {
+        val key = draggingKey ?: return
+        scrollJob?.cancel()
+        scrollSpeed = 0f
+        val from = startPosition
+        val to = order?.indexOfFirst { it.key == key } ?: -1
+        val size = order?.size
+        pendingMove = {
+            val queue = entries()
+            // Only if the queue hasn't changed under us meanwhile (e.g. the song ended).
+            if (queue.getOrNull(from)?.key == key && queue.size == size && to >= 0 && to != from) onMove(from, to)
+        }
+        haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+        val job = scope.launch {
+            try {
+                launch { lift.animateTo(0f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)) }
+                animate(offset, 0f, animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { value, _ ->
+                    offset = value
+                }
+            } finally {
+                // Also when the card closes mid-settle. Not if a new drag already took over.
+                if (settleJob === coroutineContext[Job]) {
+                    commitPending()
+                    // The dragged order stays on screen until the list's copy of the queue
+                    // matches it (see clearOrder), so there's no flash of the old order.
+                    draggingKey = null
+                    settleJob = null
+                }
+            }
+        }
+        settleJob = job
+    }
+
+    /** The queue on screen has caught up: stop showing the dragged copy. */
+    fun clearOrder() {
+        if (draggingKey == null) order = null
+    }
+
+    private fun commitPending() {
+        val move = pendingMove ?: return
+        pendingMove = null
+        move()
+    }
+
+    /** Once the dragged row's middle passes a neighbour, they trade places. */
+    private fun swapIfPassed() {
+        val key = draggingKey ?: return
+        val current = order ?: return
+        val visible = listState.layoutInfo.visibleItemsInfo
+        val dragged = visible.firstOrNull { it.key == key } ?: return
+        val from = current.indexOfFirst { it.key == key }
+        // The list hasn't laid out the last swap yet.
+        if (from != dragged.index) return
+        val middle = dragged.offset + offset + dragged.size / 2f
+        val target = visible.firstOrNull {
+            it.key != key && middle > it.offset && middle < it.offset + it.size
+        } ?: return
+        val to = current.indexOfFirst { it.key == target.key }
+        if (to < 0) return
+        // Moving the top visible row would otherwise make the list jump to follow it.
+        val first = listState.firstVisibleItemIndex
+        if (from == first || to == first) {
+            listState.requestScrollToItem(first, listState.firstVisibleItemScrollOffset)
+        }
+        order = current.toMutableList().apply { add(to, removeAt(from)) }
+        offset += dragged.offset - target.offset
+        haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+    }
+
+    /** Near an edge, the list scrolls by itself: faster the closer the row is to the edge. */
+    private fun updateAutoScroll() {
+        val key = draggingKey ?: return
+        val info = listState.layoutInfo
+        val dragged = info.visibleItemsInfo.firstOrNull { it.key == key } ?: return
+        val top = dragged.offset + offset
+        val bottom = top + dragged.size
+        scrollSpeed = when {
+            top < info.viewportStartOffset + edgePx ->
+                -((info.viewportStartOffset + edgePx - top) / edgePx).coerceIn(0f, 1f) * speedPxPerSecond
+            bottom > info.viewportEndOffset - edgePx ->
+                ((bottom - (info.viewportEndOffset - edgePx)) / edgePx).coerceIn(0f, 1f) * speedPxPerSecond
+            else -> 0f
+        }
+        if (scrollSpeed == 0f || scrollJob?.isActive == true) return
+        scrollJob = scope.launch {
+            var last = withFrameNanos { it }
+            while (isActive && draggingKey != null && scrollSpeed != 0f) {
+                val now = withFrameNanos { it }
+                val step = scrollSpeed * ((now - last) / 1_000_000_000f)
+                last = now
+                val moved = listState.scrollBy(step)
+                if (moved == 0f) break
+                offset += moved
+                swapIfPassed()
+                updateAutoScroll()
+            }
+        }
+    }
+}
+
+/** Whether two lists hold the same queue items in the same order. */
+private fun sameOrder(a: List<QueueEntry>, b: List<QueueEntry>): Boolean =
+    a.size == b.size && a.indices.all { a[it].key == b[it].key }
