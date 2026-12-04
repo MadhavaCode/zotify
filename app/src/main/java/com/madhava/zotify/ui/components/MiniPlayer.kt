@@ -338,3 +338,39 @@ private fun MiniPlayerContent(
     Spacer(Modifier.height(6.dp))
 }
 
+private const val PROGRESS_TICK_MS = 250L
+
+/** An icon that looks like an [IconCircleButton] but isn't one (nothing to touch). */
+@Composable
+private fun StillIcon(@DrawableRes icon: Int, size: Dp, iconSize: Dp, dim: Boolean = false) {
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            tint = if (dim) ZColors.TextPrimary.copy(alpha = 0.35f) else ZColors.TextPrimary,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+private val FADE = 10.dp
+
+/** How far the new song drifts in from the side after a sideways swipe. */
+private val SWIPE_NUDGE = 18.dp
+
+/**
+ * The song-change animation: [default] normally; after a sideways swipe ([direction] -1 for
+ * next, 1 for previous), the new song drifts in a little from the side the finger went
+ * toward while the old one drifts out the other way, both fading.
+ */
+private fun AnimatedContentTransitionScope<*>.songChange(
+    direction: Int,
+    nudge: Int,
+    default: () -> ContentTransform,
+): ContentTransform {
+    if (direction == 0) return default()
+    val easing = FastOutSlowInEasing
+    return (fadeIn(tween(SONG_CHANGE_MS)) + slideInHorizontally(tween(SONG_CHANGE_MS, easing = easing)) { -direction * nudge }) togetherWith
+        (fadeOut(tween(SONG_CHANGE_MS / 2)) + slideOutHorizontally(tween(SONG_CHANGE_MS / 2, easing = easing)) { direction * nudge })
+}
+
