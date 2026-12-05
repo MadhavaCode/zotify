@@ -98,3 +98,34 @@ fun MessageView(
     }
 }
 
+/**
+ * A soft band of light that sweeps across placeholders, over and over, while something
+ * loads. Drawn only (it never re-lays out anything), and only over the placeholders' shapes.
+ */
+@Composable
+fun Modifier.shimmer(): Modifier {
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val sweep = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(SHIMMER_MS, easing = LinearEasing)),
+        label = "sweep",
+    )
+    return this
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val band = size.width * 0.55f
+            // Slants slightly, crossing the width (and a band either side) once per sweep.
+            val x = -band + (size.width + band * 2f) * sweep.value
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.07f), Color.Transparent),
+                    start = Offset(x - band / 2f, 0f),
+                    end = Offset(x + band / 2f, band * 0.35f),
+                ),
+                blendMode = BlendMode.SrcAtop,
+            )
+        }
+}
+
