@@ -400,3 +400,59 @@ private fun PlaylistChoice(playlist: Playlist, isCurrent: Boolean, onClick: () -
     }
 }
 
+/** Asks for a playlist name (new or renamed). */
+@Composable
+private fun NameDialog(
+    title: String,
+    confirmText: String,
+    initialName: String,
+    actions: PlaylistActions,
+    onConfirm: (String) -> Unit,
+) {
+    val name = rememberTextFieldState(initialName)
+    val focus = remember { FocusRequester() }
+    val clean = name.text.toString().trim()
+    // "Downloads" is the songs on the phone, so no playlist can take that name.
+    val reserved = isReservedPlaylistName(clean) && clean != initialName.trim()
+    val canSave = clean.isNotEmpty() && clean != initialName.trim() && !reserved && !actions.saving
+    DialogCard(onDismiss = actions::dismiss) {
+        // Inside the dialog, so the field exists by the time it's focused.
+        LaunchedEffect(Unit) {
+            try {
+                focus.requestFocus()
+            } catch (_: IllegalStateException) {
+                // Not attached yet; tapping the field works the same.
+            }
+        }
+        Text(title, style = MaterialTheme.typography.headlineSmall, color = ZColors.TextPrimary)
+        Spacer(Modifier.height(20.dp))
+        ZTextField(
+            state = name,
+            label = "Playlist name",
+            icon = R.drawable.ic_queue_music,
+            enabled = !actions.saving,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+            onKeyboardAction = { if (canSave) onConfirm(clean) },
+            focusRequester = focus,
+        )
+        if (reserved) {
+            Text(
+                text = "“$clean” is kept for your downloaded songs. Pick another name.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = ZColors.TextSecondary,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+        } else {
+            DialogError(actions)
+        }
+        Spacer(Modifier.height(24.dp))
+        DialogButtons(
+            confirmText = confirmText,
+            confirmEnabled = canSave,
+            saving = actions.saving,
+            onCancel = actions::dismiss,
+            onConfirm = { onConfirm(clean) },
+        )
+    }
+}
+
