@@ -254,3 +254,34 @@ private fun SongMenuSheet(
     }
 }
 
+/** A playlist's sheet: rename or delete it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlaylistMenuSheet(menu: PlaylistDialog.PlaylistMenu, actions: PlaylistActions) {
+    val sheet = rememberFullSheetState()
+    val scope = rememberCoroutineScope()
+    Sheet(sheet = sheet, onDismiss = actions::dismiss) {
+        Text(
+            text = menu.name,
+            style = MaterialTheme.typography.titleLarge,
+            color = ZColors.TextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
+        )
+        HorizontalDivider(color = ZColors.Hairline, modifier = Modifier.padding(bottom = 8.dp))
+        ActionRow(
+            icon = R.drawable.ic_edit,
+            text = "Rename",
+            onClick = { sheet.closeThen(scope) { actions.startRename(menu.id, menu.name) } },
+        )
+        ActionRow(
+            icon = R.drawable.ic_delete,
+            text = "Delete playlist",
+            color = ZColors.Error,
+            onClick = { sheet.closeThen(scope) { actions.startDelete(menu.id, menu.name) } },
+        )
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
