@@ -373,3 +373,30 @@ private fun ActionRow(
     }
 }
 
+@Composable
+private fun PlaylistChoice(playlist: Playlist, isCurrent: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressable(onClick = onClick, pressedScale = 0.98f)
+            .padding(horizontal = 24.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CoverArt(
+            coverArtId = playlist.coverArtId,
+            size = 52.dp,
+            placeholder = R.drawable.ic_queue_music,
+            version = playlist.changed,
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(playlist.name, style = MaterialTheme.typography.titleMedium, color = ZColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = if (isCurrent) "This playlist · ${songCount(playlist.songCount)}" else songCount(playlist.songCount),
+                style = MaterialTheme.typography.bodySmall,
+                color = ZColors.TextSecondary,
+            )
+        }
+    }
+}
+
