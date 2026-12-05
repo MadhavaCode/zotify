@@ -337,3 +337,39 @@ private fun SongHeader(song: Song) {
     }
 }
 
+/** One action in a sheet. With [tile], the icon sits in a square like a playlist cover. */
+@Composable
+private fun ActionRow(
+    @DrawableRes icon: Int,
+    text: String,
+    onClick: () -> Unit,
+    color: Color = ZColors.TextPrimary,
+    tile: Boolean = false,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressable(onClick = onClick, pressedScale = 0.98f)
+            .padding(horizontal = 24.dp, vertical = if (tile) 8.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (tile) {
+            Box(
+                Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(ZColors.Surface3)
+                    .border(1.dp, ZColors.Hairline, RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(26.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+        } else {
+            Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(18.dp))
+        }
+        Text(text, style = MaterialTheme.typography.titleMedium, color = color)
+    }
+}
+
