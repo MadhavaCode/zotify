@@ -282,3 +282,37 @@ fun ErrorView(error: AppError, onRetry: () -> Unit, onSignOut: () -> Unit) {
     }
 }
 
+/** Placeholder tiles, two per row, shimmering while a grid loads. */
+@Composable
+fun GridSkeletons(rows: Int = 3) {
+    Column(
+        Modifier
+            .appearAfterAMoment()
+            .shimmer()
+            .padding(horizontal = ScreenGutter),
+    ) {
+        repeat(rows) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(bottom = 26.dp)) {
+                repeat(2) {
+                    Column(Modifier.weight(1f)) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ZColors.Surface2),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            Modifier
+                                .fillMaxWidth(0.7f)
+                                .height(12.dp)
+                                .clip(CircleShape)
+                                .background(ZColors.Surface2),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
