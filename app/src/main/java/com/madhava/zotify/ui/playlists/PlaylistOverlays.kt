@@ -478,3 +478,44 @@ private fun DeleteDialog(dialog: PlaylistDialog.ConfirmDelete, actions: Playlist
     }
 }
 
+@Composable
+private fun RemoveDownloadsDialog(dialog: PlaylistDialog.ConfirmRemoveDownloads, actions: PlaylistActions) {
+    DialogCard(onDismiss = actions::dismiss) {
+        Text("Remove from Downloads?", style = MaterialTheme.typography.headlineSmall, color = ZColors.TextPrimary)
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "“${dialog.name}” will be taken off your phone. Songs you've also downloaded elsewhere stay.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = ZColors.TextSecondary,
+        )
+        Spacer(Modifier.height(24.dp))
+        DialogButtons(
+            confirmText = "Remove",
+            confirmEnabled = true,
+            saving = false,
+            onCancel = actions::dismiss,
+            onConfirm = { actions.removeDownloads(dialog.key) },
+        )
+    }
+}
+
+@Composable
+@Suppress("UNUSED_PARAMETER") // Dismissing is the host's (a tap outside, or back).
+private fun DialogCard(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(28.dp)
+    Column(
+        Modifier
+            .padding(horizontal = 24.dp)
+            .fillMaxWidth()
+            .shadow(32.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(shape)
+            .background(ZColors.Surface2)
+            .border(1.dp, ZColors.Hairline, shape)
+            // Taps on the card stay on the card (they don't reach the dimming behind it).
+            .pointerInput(Unit) { detectTapGestures { } }
+            .padding(24.dp),
+    ) {
+        content()
+    }
+}
+
