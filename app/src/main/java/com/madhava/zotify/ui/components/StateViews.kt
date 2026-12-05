@@ -249,3 +249,36 @@ fun LoadingView() {
     }
 }
 
+/**
+ * Why something couldn't load, with a way out: try again, or sign in again when the
+ * saved login stopped working.
+ */
+@Composable
+fun ErrorView(error: AppError, onRetry: () -> Unit, onSignOut: () -> Unit) {
+    val (icon, tint) = when (error) {
+        AppError.TailscaleOff, AppError.Unreachable, AppError.Offline, AppError.Timeout ->
+            R.drawable.ic_cloud_off to ZColors.TextSecondary
+        AppError.WrongLogin -> R.drawable.ic_lock to ZColors.Error
+        else -> R.drawable.ic_error to ZColors.Error
+    }
+    if (error == AppError.WrongLogin) {
+        MessageView(
+            icon = icon,
+            iconTint = tint,
+            title = "Login no longer works",
+            message = "Your password may have changed. Sign in again.",
+            actionText = "Sign in again",
+            onAction = onSignOut,
+        )
+    } else {
+        MessageView(
+            icon = icon,
+            iconTint = tint,
+            title = error.title,
+            message = error.message,
+            actionText = "Try again",
+            onAction = onRetry,
+        )
+    }
+}
+
