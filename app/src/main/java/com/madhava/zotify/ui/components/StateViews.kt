@@ -185,3 +185,43 @@ fun CollectionSkeleton(round: Boolean) {
     }
 }
 
+@Composable
+private fun SongRowShapes(count: Int, modifier: Modifier) {
+    Column(modifier) {
+        repeat(count) { index ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ScreenGutter, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Start,
+            ) {
+                Box(
+                    Modifier
+                        .size(50.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(ZColors.Surface2),
+                )
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.42f + (index % 3) * 0.12f)
+                            .height(13.dp)
+                            .clip(CircleShape)
+                            .background(ZColors.Surface2),
+                    )
+                    Spacer(Modifier.height(9.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.25f + (index % 2) * 0.1f)
+                            .height(11.dp)
+                            .clip(CircleShape)
+                            .background(ZColors.Surface1),
+                    )
+                }
+            }
+        }
+    }
+}
+
