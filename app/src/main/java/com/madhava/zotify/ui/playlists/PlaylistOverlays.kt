@@ -310,3 +310,30 @@ private fun Sheet(sheet: SheetState, onDismiss: () -> Unit, content: @Composable
     }
 }
 
+/** A sheet that opens straight to its full height (no half-open stop). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun rememberFullSheetState(): SheetState =
+    rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
+
+/** Slides the sheet away, then does [then] (opening the next step, or saving). */
+@OptIn(ExperimentalMaterial3Api::class)
+private fun SheetState.closeThen(scope: CoroutineScope, then: () -> Unit) {
+    scope.launch { hide() }.invokeOnCompletion { then() }
+}
+
+@Composable
+private fun SongHeader(song: Song) {
+    Row(
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CoverArt(coverArtId = song.coverArtId, size = 52.dp)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(song.title, style = MaterialTheme.typography.titleMedium, color = ZColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(song.artist, style = MaterialTheme.typography.bodySmall, color = ZColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
