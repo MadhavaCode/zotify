@@ -148,3 +148,26 @@ private fun DialogHost(actions: PlaylistActions) {
     }
 }
 
+@Composable
+private fun DialogContent(dialog: PlaylistDialog, actions: PlaylistActions) {
+    when (dialog) {
+        is PlaylistDialog.SongMenu, is PlaylistDialog.PlaylistMenu -> Unit
+        is PlaylistDialog.NewPlaylist -> NameDialog(
+            title = "New playlist",
+            confirmText = "Create",
+            initialName = "",
+            actions = actions,
+            onConfirm = { actions.create(it, dialog.withSong) },
+        )
+        is PlaylistDialog.Rename -> NameDialog(
+            title = "Rename playlist",
+            confirmText = "Save",
+            initialName = dialog.name,
+            actions = actions,
+            onConfirm = { actions.rename(dialog.id, it) },
+        )
+        is PlaylistDialog.ConfirmDelete -> DeleteDialog(dialog, actions)
+        is PlaylistDialog.ConfirmRemoveDownloads -> RemoveDownloadsDialog(dialog, actions)
+    }
+}
+
