@@ -225,3 +225,27 @@ private fun SongRowShapes(count: Int, modifier: Modifier) {
     }
 }
 
+/** The small spinner at the end of a list while the next page loads. */
+@Composable
+fun LoadingMore() {
+    Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(
+            color = ZColors.TextSecondary,
+            strokeWidth = 2.dp,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+/** A full-width spinner while a page's content loads. */
+@Composable
+fun LoadingView() {
+    Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(
+            color = ZColors.TextSecondary,
+            strokeWidth = 2.5.dp,
+            modifier = Modifier.size(28.dp),
+        )
+    }
+}
+
