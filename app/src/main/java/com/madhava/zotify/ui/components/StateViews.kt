@@ -151,3 +151,37 @@ fun Modifier.appearAfterAMoment(): Modifier {
     return graphicsLayer { this.alpha = alpha.value }
 }
 
+private const val PLACEHOLDER_DELAY_MS = 180L
+
+/**
+ * An album, playlist or artist page still loading: its art, title, buttons and first songs
+ * as soft shapes, laid out where they'll be, so the page fills in rather than jumps.
+ */
+@Composable
+fun CollectionSkeleton(round: Boolean) {
+    Column(Modifier.fillMaxWidth().appearAfterAMoment().shimmer()) {
+        Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+            val size = if (round) 210.dp else 236.dp
+            Box(
+                Modifier
+                    .size(size)
+                    .clip(if (round) CircleShape else RoundedCornerShape(14.dp))
+                    .background(ZColors.Surface2),
+            )
+        }
+        Column(Modifier.padding(start = ScreenGutter, end = ScreenGutter, top = 28.dp)) {
+            Box(Modifier.fillMaxWidth(0.62f).height(30.dp).clip(CircleShape).background(ZColors.Surface2))
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.fillMaxWidth(0.42f).height(12.dp).clip(CircleShape).background(ZColors.Surface1))
+            Spacer(Modifier.height(24.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(2) {
+                    Box(Modifier.weight(1f).height(54.dp).clip(CircleShape).background(ZColors.Surface2))
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+        SongRowShapes(count = 6, Modifier)
+    }
+}
+
