@@ -285,3 +285,28 @@ private fun PlaylistMenuSheet(menu: PlaylistDialog.PlaylistMenu, actions: Playli
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Sheet(sheet: SheetState, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheet,
+        containerColor = ZColors.Surface2,
+        contentColor = ZColors.TextPrimary,
+        scrimColor = Color.Black.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        // The sheet has its own window; like the app's, it shouldn't dim the strip behind
+        // the phone's navigation buttons (the sheet's color runs down behind them instead).
+        val view = LocalView.current
+        SideEffect {
+            generateSequence(view.parent) { it.parent }
+                .filterIsInstance<DialogWindowProvider>()
+                .firstOrNull()
+                ?.window
+                ?.isNavigationBarContrastEnforced = false
+        }
+        Column(Modifier.fillMaxWidth()) { content() }
+    }
+}
+
