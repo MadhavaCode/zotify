@@ -129,3 +129,25 @@ fun Modifier.shimmer(): Modifier {
         }
 }
 
+private const val SHIMMER_MS = 1_400
+
+/** Placeholder rows, shaped like songs, shimmering while the first page loads. */
+@Composable
+fun SongRowSkeletons(count: Int = 9) {
+    SongRowShapes(count, Modifier.appearAfterAMoment().shimmer())
+}
+
+/**
+ * Placeholders fade in only if loading takes a moment: most pages load faster than that, and
+ * a placeholder flashing for a frame or two looks like a flicker.
+ */
+@Composable
+fun Modifier.appearAfterAMoment(): Modifier {
+    val alpha = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(PLACEHOLDER_DELAY_MS)
+        alpha.animateTo(1f, Motion.fadeIn(300))
+    }
+    return graphicsLayer { this.alpha = alpha.value }
+}
+
