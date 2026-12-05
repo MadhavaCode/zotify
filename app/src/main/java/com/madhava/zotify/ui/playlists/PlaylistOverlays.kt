@@ -171,3 +171,86 @@ private fun DialogContent(dialog: PlaylistDialog, actions: PlaylistActions) {
     }
 }
 
+/**
+ * A song's sheet: like or unlike it, download it (or remove its download), remove it from
+ * this playlist, or add it to any playlist (or a new one).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SongMenuSheet(
+    menu: PlaylistDialog.SongMenu,
+    actions: PlaylistActions,
+    liked: Boolean,
+    onToggleLike: (Song) -> Unit,
+) {
+    val sheet = rememberFullSheetState()
+    val scope = rememberCoroutineScope()
+    Sheet(sheet = sheet, onDismiss = actions::dismiss) {
+        SongHeader(menu.song)
+        HorizontalDivider(color = ZColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
+        ActionRow(
+            icon = if (liked) R.drawable.ic_favorite else R.drawable.ic_favorite_border,
+            text = if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
+            onClick = { sheet.closeThen(scope) { actions.dismiss(); onToggleLike(menu.song) } },
+        )
+        val download = actions.downloads.mark(menu.song.id).status
+        ActionRow(
+            icon = when (download) {
+                DownloadStatus.None, DownloadStatus.Failed -> R.drawable.ic_download
+                DownloadStatus.Queued, DownloadStatus.Downloading -> R.drawable.ic_close
+                DownloadStatus.Done -> R.drawable.ic_delete
+            },
+            text = when (download) {
+                DownloadStatus.None -> "Download"
+                DownloadStatus.Failed -> "Try downloading again"
+                DownloadStatus.Queued, DownloadStatus.Downloading -> "Cancel download"
+                DownloadStatus.Done -> "Remove download"
+            },
+            onClick = { sheet.closeThen(scope) { actions.toggleDownload(menu.song, menu.downloadKey) } },
+        )
+        val spot = menu.spot
+        if (spot != null) {
+            ActionRow(
+                icon = R.drawable.ic_playlist_remove,
+                text = "Remove from this playlist",
+                onClick = { sheet.closeThen(scope) { actions.remove(spot) } },
+            )
+        }
+        Text(
+            text = "Add to playlist",
+            style = MaterialTheme.typography.labelMedium,
+            color = ZColors.TextSecondary,
+            modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 6.dp),
+        )
+        ActionRow(
+            icon = R.drawable.ic_add,
+            text = "New playlist",
+            tile = true,
+            onClick = { sheet.closeThen(scope) { actions.startNewPlaylist(menu.song) } },
+        )
+        val playlists = actions.playlists
+        val error = actions.playlistsError
+        when {
+            error != null -> Text(
+                text = error.summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = ZColors.Error,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+            )
+            playlists == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = ZColors.TextSecondary, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+            }
+            else -> LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                items(playlists, key = { it.id }) { playlist ->
+                    PlaylistChoice(
+                        playlist = playlist,
+                        isCurrent = playlist.id == spot?.playlistId,
+                        onClick = { sheet.closeThen(scope) { actions.add(menu.song, playlist) } },
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
