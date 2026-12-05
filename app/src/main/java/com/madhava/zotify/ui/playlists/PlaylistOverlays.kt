@@ -519,3 +519,33 @@ private fun DialogCard(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     }
 }
 
+@Composable
+private fun DialogError(actions: PlaylistActions) {
+    val error = actions.dialogError ?: return
+    Text(
+        text = error.summary,
+        style = MaterialTheme.typography.bodyMedium,
+        color = ZColors.Error,
+        modifier = Modifier.padding(top = 12.dp),
+    )
+}
+
+@Composable
+private fun DialogButtons(
+    confirmText: String,
+    confirmEnabled: Boolean,
+    saving: Boolean,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        SecondaryButton(text = "Cancel", onClick = onCancel, height = 50.dp, modifier = Modifier.weight(1f))
+        PrimaryButton(
+            text = confirmText,
+            onClick = onConfirm,
+            enabled = confirmEnabled,
+            loading = saving,
+            modifier = Modifier.weight(1f).height(50.dp),
+        )
+    }
+}
