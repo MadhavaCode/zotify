@@ -456,3 +456,25 @@ private fun NameDialog(
     }
 }
 
+@Composable
+private fun DeleteDialog(dialog: PlaylistDialog.ConfirmDelete, actions: PlaylistActions) {
+    DialogCard(onDismiss = actions::dismiss) {
+        Text("Delete playlist?", style = MaterialTheme.typography.headlineSmall, color = ZColors.TextPrimary)
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "“${dialog.name}” will be deleted from Navidrome. The songs stay in your library.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = ZColors.TextSecondary,
+        )
+        DialogError(actions)
+        Spacer(Modifier.height(24.dp))
+        DialogButtons(
+            confirmText = "Delete",
+            confirmEnabled = !actions.saving,
+            saving = actions.saving,
+            onCancel = actions::dismiss,
+            onConfirm = { actions.delete(dialog.id, dialog.name) },
+        )
+    }
+}
+
