@@ -1,10 +1,11 @@
 package com.madhava.zotify.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import com.madhava.zotify.ui.components.rememberArtworkAccent
 import com.madhava.zotify.ui.login.LoginScreen
 import com.madhava.zotify.ui.login.LoginViewModel
 import com.madhava.zotify.ui.theme.LocalAccent
+import com.madhava.zotify.ui.theme.Motion
 import com.madhava.zotify.ui.theme.ZColors
 import java.util.UUID
 
@@ -40,8 +42,17 @@ fun ZotifyRoot(container: AppContainer) {
             targetState = session,
             contentKey = { it::class },
             transitionSpec = {
-                (fadeIn(tween(420, delayMillis = 80)) + scaleIn(tween(420, delayMillis = 80), initialScale = 0.97f)) togetherWith
-                    fadeOut(tween(200))
+                when {
+                    // Leaving the splash: just a quick fade, nothing to wait for.
+                    initialState is SessionState.Loading -> fadeIn(Motion.fadeIn(180)) togetherWith fadeOut(snap())
+                    // Signing in: the login moves on past you as the app comes forward.
+                    targetState is SessionState.LoggedIn ->
+                        (fadeIn(Motion.fadeIn(320, delayMillis = 60)) + scaleIn(Motion.settle(), initialScale = 0.94f)) togetherWith
+                            (fadeOut(Motion.fadeOut(160)) + scaleOut(Motion.settle(), targetScale = 1.04f))
+                    // Signing out: the app sinks back; the login brings itself in.
+                    else -> fadeIn(Motion.fadeIn(200, delayMillis = 80)) togetherWith
+                        (fadeOut(Motion.fadeOut(200)) + scaleOut(Motion.settle(), targetScale = 0.94f))
+                }
             },
             label = "root",
             modifier = Modifier.fillMaxSize().background(ZColors.Black),
