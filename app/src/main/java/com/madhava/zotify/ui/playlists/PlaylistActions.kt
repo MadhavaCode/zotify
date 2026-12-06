@@ -104,6 +104,11 @@ class PlaylistActions(
         if (!saving) dialog = null
     }
 
+    /** Closes a song's or playlist's menu. Menus never save, so this works while a save runs. */
+    fun closeMenu() {
+        if (dialog is PlaylistDialog.SongMenu || dialog is PlaylistDialog.PlaylistMenu) dialog = null
+    }
+
     private fun show(next: PlaylistDialog) {
         dialogError = null
         dialog = next

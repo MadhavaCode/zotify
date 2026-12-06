@@ -43,32 +43,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogWindowProvider
 import com.madhava.zotify.R
 import com.madhava.zotify.data.Playlist
 import com.madhava.zotify.data.Song
@@ -77,12 +69,11 @@ import com.madhava.zotify.downloads.DownloadStatus
 import com.madhava.zotify.ui.components.CoverArt
 import com.madhava.zotify.ui.components.PrimaryButton
 import com.madhava.zotify.ui.components.SecondaryButton
+import com.madhava.zotify.ui.components.SheetHost
 import com.madhava.zotify.ui.components.ZTextField
 import com.madhava.zotify.ui.components.pressable
 import com.madhava.zotify.ui.components.songCount
 import com.madhava.zotify.ui.theme.ZColors
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 
 /**
  * Shows whichever playlist sheet or dialog is open. A song's menu also has like / unlike
@@ -90,10 +81,17 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun PlaylistOverlays(actions: PlaylistActions, isLiked: (String) -> Boolean, onToggleLike: (Song) -> Unit) {
-    when (val dialog = actions.dialog) {
-        is PlaylistDialog.SongMenu -> SongMenuSheet(dialog, actions, isLiked(dialog.song.id), onToggleLike)
-        is PlaylistDialog.PlaylistMenu -> PlaylistMenuSheet(dialog, actions)
-        else -> Unit
+    // A menu's action takes effect at once (often opening a dialog or a toast) while the sheet
+    // slides away, rather than waiting for it.
+    SheetHost(
+        target = actions.dialog?.takeIf { it is PlaylistDialog.SongMenu || it is PlaylistDialog.PlaylistMenu },
+        onDismiss = actions::closeMenu,
+    ) { menu ->
+        when (menu) {
+            is PlaylistDialog.SongMenu -> SongMenu(menu, actions, isLiked(menu.song.id), onToggleLike)
+            is PlaylistDialog.PlaylistMenu -> PlaylistMenu(menu, actions)
+            else -> Unit
+        }
     }
     DialogHost(actions)
 }
@@ -172,154 +170,110 @@ private fun DialogContent(dialog: PlaylistDialog, actions: PlaylistActions) {
 }
 
 /**
- * A song's sheet: like or unlike it, download it (or remove its download), remove it from
+ * A song's menu: like or unlike it, download it (or remove its download), remove it from
  * this playlist, or add it to any playlist (or a new one).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SongMenuSheet(
+private fun SongMenu(
     menu: PlaylistDialog.SongMenu,
     actions: PlaylistActions,
     liked: Boolean,
     onToggleLike: (Song) -> Unit,
 ) {
-    val sheet = rememberFullSheetState()
-    val scope = rememberCoroutineScope()
-    Sheet(sheet = sheet, onDismiss = actions::dismiss) {
-        SongHeader(menu.song)
-        HorizontalDivider(color = ZColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
+    SongHeader(menu.song)
+    HorizontalDivider(color = ZColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
+    ActionRow(
+        icon = if (liked) R.drawable.ic_favorite else R.drawable.ic_favorite_border,
+        text = if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
+        onClick = {
+            actions.closeMenu()
+            onToggleLike(menu.song)
+        },
+    )
+    val download = actions.downloads.mark(menu.song.id).status
+    ActionRow(
+        icon = when (download) {
+            DownloadStatus.None, DownloadStatus.Failed -> R.drawable.ic_download
+            DownloadStatus.Queued, DownloadStatus.Downloading -> R.drawable.ic_close
+            DownloadStatus.Done -> R.drawable.ic_delete
+        },
+        text = when (download) {
+            DownloadStatus.None -> "Download"
+            DownloadStatus.Failed -> "Try downloading again"
+            DownloadStatus.Queued, DownloadStatus.Downloading -> "Cancel download"
+            DownloadStatus.Done -> "Remove download"
+        },
+        onClick = { actions.toggleDownload(menu.song, menu.downloadKey) },
+    )
+    val spot = menu.spot
+    if (spot != null) {
         ActionRow(
-            icon = if (liked) R.drawable.ic_favorite else R.drawable.ic_favorite_border,
-            text = if (liked) "Remove from Liked Songs" else "Add to Liked Songs",
-            onClick = { sheet.closeThen(scope) { actions.dismiss(); onToggleLike(menu.song) } },
+            icon = R.drawable.ic_playlist_remove,
+            text = "Remove from this playlist",
+            onClick = { actions.remove(spot) },
         )
-        val download = actions.downloads.mark(menu.song.id).status
-        ActionRow(
-            icon = when (download) {
-                DownloadStatus.None, DownloadStatus.Failed -> R.drawable.ic_download
-                DownloadStatus.Queued, DownloadStatus.Downloading -> R.drawable.ic_close
-                DownloadStatus.Done -> R.drawable.ic_delete
-            },
-            text = when (download) {
-                DownloadStatus.None -> "Download"
-                DownloadStatus.Failed -> "Try downloading again"
-                DownloadStatus.Queued, DownloadStatus.Downloading -> "Cancel download"
-                DownloadStatus.Done -> "Remove download"
-            },
-            onClick = { sheet.closeThen(scope) { actions.toggleDownload(menu.song, menu.downloadKey) } },
-        )
-        val spot = menu.spot
-        if (spot != null) {
-            ActionRow(
-                icon = R.drawable.ic_playlist_remove,
-                text = "Remove from this playlist",
-                onClick = { sheet.closeThen(scope) { actions.remove(spot) } },
-            )
-        }
-        Text(
-            text = "Add to playlist",
-            style = MaterialTheme.typography.labelMedium,
-            color = ZColors.TextSecondary,
-            modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 6.dp),
-        )
-        ActionRow(
-            icon = R.drawable.ic_add,
-            text = "New playlist",
-            tile = true,
-            onClick = { sheet.closeThen(scope) { actions.startNewPlaylist(menu.song) } },
-        )
-        val playlists = actions.playlists
-        val error = actions.playlistsError
-        when {
-            error != null -> Text(
-                text = error.summary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = ZColors.Error,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
-            )
-            playlists == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = ZColors.TextSecondary, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-            }
-            else -> LazyColumn(Modifier.heightIn(max = 380.dp)) {
-                items(playlists, key = { it.id }) { playlist ->
-                    PlaylistChoice(
-                        playlist = playlist,
-                        isCurrent = playlist.id == spot?.playlistId,
-                        onClick = { sheet.closeThen(scope) { actions.add(menu.song, playlist) } },
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
     }
-}
-
-/** A playlist's sheet: rename or delete it. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PlaylistMenuSheet(menu: PlaylistDialog.PlaylistMenu, actions: PlaylistActions) {
-    val sheet = rememberFullSheetState()
-    val scope = rememberCoroutineScope()
-    Sheet(sheet = sheet, onDismiss = actions::dismiss) {
-        Text(
-            text = menu.name,
-            style = MaterialTheme.typography.titleLarge,
-            color = ZColors.TextPrimary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
-        )
-        HorizontalDivider(color = ZColors.Hairline, modifier = Modifier.padding(bottom = 8.dp))
-        ActionRow(
-            icon = R.drawable.ic_edit,
-            text = "Rename",
-            onClick = { sheet.closeThen(scope) { actions.startRename(menu.id, menu.name) } },
-        )
-        ActionRow(
-            icon = R.drawable.ic_delete,
-            text = "Delete playlist",
+    Text(
+        text = "Add to playlist",
+        style = MaterialTheme.typography.labelMedium,
+        color = ZColors.TextSecondary,
+        modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 6.dp),
+    )
+    ActionRow(
+        icon = R.drawable.ic_add,
+        text = "New playlist",
+        tile = true,
+        onClick = { actions.startNewPlaylist(menu.song) },
+    )
+    val playlists = actions.playlists
+    val error = actions.playlistsError
+    when {
+        error != null -> Text(
+            text = error.summary,
+            style = MaterialTheme.typography.bodyMedium,
             color = ZColors.Error,
-            onClick = { sheet.closeThen(scope) { actions.startDelete(menu.id, menu.name) } },
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
         )
-        Spacer(Modifier.height(16.dp))
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun Sheet(sheet: SheetState, onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheet,
-        containerColor = ZColors.Surface2,
-        contentColor = ZColors.TextPrimary,
-        scrimColor = Color.Black.copy(alpha = 0.6f),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    ) {
-        // The sheet has its own window; like the app's, it shouldn't dim the strip behind
-        // the phone's navigation buttons (the sheet's color runs down behind them instead).
-        val view = LocalView.current
-        SideEffect {
-            generateSequence(view.parent) { it.parent }
-                .filterIsInstance<DialogWindowProvider>()
-                .firstOrNull()
-                ?.window
-                ?.isNavigationBarContrastEnforced = false
+        playlists == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = ZColors.TextSecondary, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
         }
-        Column(Modifier.fillMaxWidth()) { content() }
+        else -> LazyColumn(Modifier.heightIn(max = 380.dp)) {
+            items(playlists, key = { it.id }) { playlist ->
+                PlaylistChoice(
+                    playlist = playlist,
+                    isCurrent = playlist.id == spot?.playlistId,
+                    onClick = { actions.add(menu.song, playlist) },
+                )
+            }
+        }
     }
+    Spacer(Modifier.height(12.dp))
 }
 
-/** A sheet that opens straight to its full height (no half-open stop). */
-@OptIn(ExperimentalMaterial3Api::class)
+/** A playlist's menu: rename or delete it. */
 @Composable
-private fun rememberFullSheetState(): SheetState =
-    rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
-
-/** Slides the sheet away, then does [then] (opening the next step, or saving). */
-@OptIn(ExperimentalMaterial3Api::class)
-private fun SheetState.closeThen(scope: CoroutineScope, then: () -> Unit) {
-    scope.launch { hide() }.invokeOnCompletion { then() }
+private fun PlaylistMenu(menu: PlaylistDialog.PlaylistMenu, actions: PlaylistActions) {
+    Text(
+        text = menu.name,
+        style = MaterialTheme.typography.titleLarge,
+        color = ZColors.TextPrimary,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
+    )
+    HorizontalDivider(color = ZColors.Hairline, modifier = Modifier.padding(bottom = 8.dp))
+    ActionRow(
+        icon = R.drawable.ic_edit,
+        text = "Rename",
+        onClick = { actions.startRename(menu.id, menu.name) },
+    )
+    ActionRow(
+        icon = R.drawable.ic_delete,
+        text = "Delete playlist",
+        color = ZColors.Error,
+        onClick = { actions.startDelete(menu.id, menu.name) },
+    )
+    Spacer(Modifier.height(16.dp))
 }
 
 @Composable
