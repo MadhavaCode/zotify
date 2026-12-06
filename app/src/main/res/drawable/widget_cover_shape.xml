@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Rounds the cover (clipToOutline) and sits behind it while it loads. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#FF212127" />
+    <corners android:radius="12dp" />
+</shape>

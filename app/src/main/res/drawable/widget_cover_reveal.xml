@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A new song's cover develops out of the dark cover tile. Runs in a ProgressBar over the cover. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="56dp"
+            android:height="56dp"
+            android:viewportWidth="56"
+            android:viewportHeight="56">
+            <group android:name="hold">
+            <path
+                android:name="veil"
+                android:fillColor="#FF212127"
+                android:pathData="M12,0 H44 A12,12 0 0 1 56,12 V44 A12,12 0 0 1 44,56 H12 A12,12 0 0 1 0,44 V12 A12,12 0 0 1 12,0 Z" />
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="veil">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="420"
+                android:interpolator="@android:interpolator/fast_out_slow_in"
+                android:propertyName="fillAlpha"
+                android:valueFrom="1"
+                android:valueTo="0"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+    <!-- Holds the last frame: a ProgressBar starts its drawable over when it ends, and the
+         still widget replaces this one long before then. -->
+    <target android:name="hold">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="2400"
+                android:propertyName="rotation"
+                android:valueFrom="0"
+                android:valueTo="0"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+</animated-vector>

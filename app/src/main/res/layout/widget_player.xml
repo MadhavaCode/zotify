@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The 4x1 home-screen widget (see widget/WidgetViews). The default texts and placeholder are
+     what the widget picker shows. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:clipToOutline="true"
+    android:stateListAnimator="@animator/widget_press_card">
+
+    <!-- The accent glow, rising from behind the cover. -->
+    <ImageView
+        android:id="@+id/glow"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_glow"
+        android:tint="#FFA9B6FF" />
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_frame" />
+
+    <!-- The glint: one sweep of light when the song changes (shown only then). -->
+    <ProgressBar
+        android:id="@+id/glint"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:indeterminate="true"
+        android:indeterminateDrawable="@drawable/widget_glint"
+        android:indeterminateOnly="false"
+        android:indeterminateTint="#FFFFFFFF"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="2dp">
+
+        <FrameLayout
+            android:layout_width="56dp"
+            android:layout_height="56dp">
+
+            <ImageView
+                android:id="@+id/cover"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/widget_cover_shape"
+                android:clipToOutline="true"
+                android:importantForAccessibility="no"
+                android:scaleType="centerCrop"
+                android:src="@drawable/widget_cover_placeholder" />
+
+            <!-- A new cover develops out of the dark tile (shown only then). -->
+            <ProgressBar
+                android:id="@+id/cover_reveal"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:indeterminate="true"
+                android:indeterminateDrawable="@drawable/widget_cover_reveal"
+                android:indeterminateOnly="false"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="14dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="@font/geist"
+                android:fontVariationSettings="'wght' 560"
+                android:letterSpacing="-0.01"
+                android:maxLines="1"
+                android:text="@string/widget_empty_title"
+                android:textColor="#FFF5F5F7"
+                android:textSize="15sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <!-- The playing bars, as in the app: bouncing while sound plays, resting when not. -->
+                <FrameLayout
+                    android:id="@+id/bars_box"
+                    android:layout_width="12dp"
+                    android:layout_height="12dp"
+                    android:layout_marginEnd="7dp"
+                    android:visibility="gone">
+
+                    <ProgressBar
+                        android:id="@+id/bars"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:indeterminate="true"
+                        android:indeterminateDrawable="@drawable/widget_bars_playing"
+                        android:indeterminateOnly="false"
+                        android:indeterminateTint="#FFA9B6FF"
+                        android:visibility="gone" />
+
+                    <ImageView
+                        android:id="@+id/bars_resting"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/widget_bars_resting"
+                        android:tint="#FFA9B6FF" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/artist"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/geist"
+                    android:fontVariationSettings="'wght' 400"
+                    android:maxLines="1"
+                    android:text="@string/widget_empty_subtitle"
+                    android:textColor="#FF9D9DA6"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <ImageView
+            android:id="@+id/previous"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:contentDescription="@string/widget_previous"
+            android:padding="8dp"
+            android:src="@drawable/ic_skip_previous"
+            android:stateListAnimator="@animator/widget_press"
+            android:tint="#FFF5F5F7" />
+
+        <FrameLayout
+            android:id="@+id/play"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@drawable/widget_play_background"
+            android:contentDescription="@string/widget_play"
+            android:stateListAnimator="@animator/widget_press">
+
+            <!-- The icon: still, or one of the two morphs while it changes. -->
+            <FrameLayout
+                android:id="@+id/play_icon"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:layout_gravity="center">
+
+                <ImageView
+                    android:id="@+id/play_icon_still"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/widget_play"
+                    android:tint="#FF08080A" />
+
+                <ProgressBar
+                    android:id="@+id/play_to_pause"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:indeterminate="true"
+                    android:indeterminateDrawable="@drawable/widget_play_to_pause"
+                    android:indeterminateOnly="false"
+                    android:indeterminateTint="#FF08080A"
+                    android:visibility="gone" />
+
+                <ProgressBar
+                    android:id="@+id/pause_to_play"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:indeterminate="true"
+                    android:indeterminateDrawable="@drawable/widget_pause_to_play"
+                    android:indeterminateOnly="false"
+                    android:indeterminateTint="#FF08080A"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <ProgressBar
+                android:id="@+id/play_spinner"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_gravity="center"
+                android:indeterminate="true"
+                android:indeterminateTint="#FF08080A"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <ImageView
+            android:id="@+id/next"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:contentDescription="@string/widget_next"
+            android:padding="8dp"
+            android:src="@drawable/ic_skip_next"
+            android:stateListAnimator="@animator/widget_press"
+            android:tint="#FFF5F5F7" />
+    </LinearLayout>
+</FrameLayout>

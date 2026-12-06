@@ -1,5 +1,13 @@
 package com.madhava.zotify.playback
 
+import com.madhava.zotify.widget.WidgetCommands
+import android.util.Log
+import android.os.Looper
+import android.os.Handler
+import android.content.pm.ServiceInfo
+import android.app.NotificationManager
+import android.app.NotificationChannel
+import android.app.Notification
 import android.app.PendingIntent
 import android.content.Intent
 import androidx.annotation.OptIn
@@ -37,6 +45,8 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var scrobbler: Scrobbler? = null
     private val queue get() = (application as ZotifyApp).container.queue
+    private val widgets get() = (application as ZotifyApp).container.widgets
+    private val handler = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
@@ -76,6 +86,8 @@ class PlaybackService : MediaSessionService() {
         queue.attach(player)
         // Play counts and "playing now" for Navidrome.
         scrobbler = Scrobbler(player, container.repository).also { it.start() }
+        // The home-screen widgets follow the player.
+        container.widgets.attach(player)
 
         // Cover art for the notification and lock screen, fetched with auth like everything else.
         val artworkLoader = CacheBitmapLoader(
@@ -97,23 +109,94 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
-    /** Swiping the app away keeps music playing; if nothing is playing, the service stops. */
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        queue.save()
-        val player = mediaSession?.player
-        if (player == null ||
-            !player.playWhenReady ||
-            player.mediaItemCount == 0 ||
-            player.playbackState == Player.STATE_ENDED
-        ) {
-            pauseAllPlayersAndStopSelf()
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        intent?.action?.let(::onWidgetCommand)
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    /** A widget button. Commands that start music wait for the saved queue if the service just started. */
+    private fun onWidgetCommand(action: String) {
+        if (action !in WidgetCommands.ALL) return
+        val player = mediaSession?.player ?: return
+        if (action == WidgetCommands.PAUSE) {
+            player.pause()
+            return
+        }
+        goForegroundFirst(player)
+        queue.whenRestored {
+            when {
+                action == WidgetCommands.SHUFFLE || player.mediaItemCount == 0 -> queue.shuffleLibrary(genre = null)
+                action == WidgetCommands.PREVIOUS -> queue.skipToPrevious(play = true)
+                action == WidgetCommands.NEXT -> {
+                    if (player.hasNextMediaItem()) {
+                        player.seekToNextMediaItem()
+                        resume(player)
+                    }
+                }
+                else -> resume(player)
+            }
         }
     }
 
+    /** Plays, as the app's play button does: after an error it retries, at the end it starts over. */
+    private fun resume(player: Player) {
+        when {
+            player.playerError != null || player.playbackState == Player.STATE_IDLE -> player.prepare()
+            player.playbackState == Player.STATE_ENDED -> player.seekTo(0, 0L)
+        }
+        player.play()
+    }
+
+    /**
+     * Music started from a widget comes from the home screen, where Android lets an app take
+     * the audio only while it runs in the foreground; it also expects the notification that
+     * the button's start promised. So the service goes foreground straight away, under the
+     * media notification's own id: Media3's notification replaces this one as the song loads.
+     * A moment later Media3 is asked to settle it, which also takes it away if nothing plays
+     * (no connection, nothing to play).
+     */
+    private fun goForegroundFirst(player: Player) {
+        handler.removeCallbacks(settleNotification)
+        handler.postDelayed(settleNotification, SETTLE_NOTIFICATION_MS)
+        if (foregroundServiceType != ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE) return
+        val notifications = getSystemService(NotificationManager::class.java)
+        val channel = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
+        if (notifications.getNotificationChannel(channel) == null) {
+            notifications.createNotificationChannel(
+                NotificationChannel(
+                    channel,
+                    getString(androidx.media3.session.R.string.default_notification_channel_name),
+                    NotificationManager.IMPORTANCE_LOW,
+                ),
+            )
+        }
+        val metadata = player.mediaMetadata
+        val notification = Notification.Builder(this, channel)
+            .setSmallIcon(R.drawable.ic_zotify_mark)
+            .setContentTitle(metadata.title ?: getString(R.string.app_name))
+            .setContentText(metadata.artist)
+            .setContentIntent(openAppIntent())
+            .setOnlyAlertOnce(true)
+            .build()
+        try {
+            startForeground(
+                DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            )
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "Couldn't start in the foreground", e)
+        }
+    }
+
+    private val settleNotification = Runnable { triggerNotificationUpdate() }
+
     override fun onDestroy() {
+        handler.removeCallbacks(settleNotification)
         scrobbler?.release()
         scrobbler = null
         queue.detach()
+        widgets.detach()
         mediaSession?.run {
             player.release()
             release()
@@ -150,6 +233,11 @@ class PlaybackService : MediaSessionService() {
             if (error == AppError.Offline || error == AppError.TailscaleOff) return C.TIME_UNSET
             return super.getRetryDelayMsFor(loadErrorInfo)
         }
+    }
+
+    private companion object {
+        const val TAG = "PlaybackService"
+        const val SETTLE_NOTIFICATION_MS = 5_000L
     }
 
     private class SessionCallback : MediaSession.Callback {

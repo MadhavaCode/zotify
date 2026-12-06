@@ -1,5 +1,6 @@
 package com.madhava.zotify
 
+import com.madhava.zotify.widget.PlayerWidgets
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -121,14 +122,19 @@ class AppContainer(context: Context) {
     val favorites = Favorites(repository, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
 
     /** The play queue; the playback service attaches its player to it. Runs on the main thread. */
+    private val queueStore = QueueStore(context.filesDir)
+
     val queue = PlaybackQueue(
         repository,
-        QueueStore(context.filesDir),
+        queueStore,
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         isDownloaded = { songId -> downloads.isDownloaded(songId) },
     )
 
     val player = PlayerConnection(context, queue)
+
+    /** The home-screen widgets, kept up to date by the playback service. */
+    val widgets = PlayerWidgets(context, queueStore, session, queue)
 
     private companion object {
         const val MEDIA_CACHE_BYTES = 500L * 1024 * 1024

@@ -103,6 +103,7 @@ class PlaybackQueue(
     val upNext: StateFlow<List<QueueEntry>> = _upNext.asStateFlow()
 
     private var startJob: Job? = null
+    private var restoreJob: Job? = null
     private var fetchJob: Job? = null
     private var saveQueueJob: Job? = null
     private var positionJob: Job? = null
@@ -238,6 +239,15 @@ class PlaybackQueue(
         player.addListener(listener)
         restore(player)
         refreshUpNext()
+    }
+
+    /** The saved queue is still being read back after the service started. */
+    val isRestoring: Boolean get() = restoreJob?.isActive == true
+
+    /** Runs [action] once the saved queue is back (straight away if it already is). */
+    fun whenRestored(action: () -> Unit) {
+        val job = restoreJob
+        if (job == null || !job.isActive) action() else scope.launch { job.join(); action() }
     }
 
     /** Called by the service before its player is released. */
@@ -676,7 +686,7 @@ class PlaybackQueue(
 
     /** Puts back the saved queue, paused, if nothing has been played yet. */
     private fun restore(player: ExoPlayer) {
-        scope.launch {
+        restoreJob = scope.launch {
             val (queue, position) = store.load() ?: return@launch
             if (touched || this@PlaybackQueue.player !== player || player.mediaItemCount > 0) return@launch
             if (queue.songs.isEmpty()) return@launch

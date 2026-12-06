@@ -39,6 +39,18 @@
             </intent-filter>
         </service>
 
+        <!-- Home-screen widget: now playing, 4x1 (see widget/PlayerWidgets). -->
+        <receiver
+            android:name=".widget.PlayerWidgetSmall"
+            android:exported="false"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_player_info" />
+        </receiver>
         <!-- Keeps downloads going in the background (see downloads/DownloadsService). -->
         <service
             android:name=".downloads.DownloadsService"

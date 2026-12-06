@@ -2,4 +2,15 @@
     <string name="app_name">Zotify</string>
     <string name="downloads_channel">Downloads</string>
     <string name="downloads_channel_description">Progress while songs download to your phone</string>
+
+    <!-- Home-screen widgets -->
+    <string name="widget_label">Now playing</string>
+    <string name="widget_description">What\'s playing, with previous, play and next</string>
+    <string name="widget_empty_title">Nothing playing</string>
+    <string name="widget_empty_subtitle">Play shuffles your library</string>
+    <string name="widget_signed_out_subtitle">Open Zotify to sign in</string>
+    <string name="widget_play">Play</string>
+    <string name="widget_pause">Pause</string>
+    <string name="widget_previous">Previous</string>
+    <string name="widget_next">Next</string>
 </resources>

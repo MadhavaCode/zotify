@@ -27,6 +27,7 @@ built to feel fast, physical and calm.
 | 🎴 **Player card** | Grows out of the mini player and folds back into it. Big cover, seek bar, heart, download; a morph into **Up next**. |
 | ↕️ **Up next** | Tap to jump, drag the handle to reorder (the row stays under your finger; push an edge and the list scrolls), swipe left to remove with Undo. |
 | ⬇️ **Offline downloads** | Songs, albums, playlists and Liked Songs kept on the phone. Pauses without a connection and resumes by itself; offline playback skips what isn't downloaded. |
+| 📱 **Home-screen widget** | A 4x1 now-playing card: cover, title, artist, previous / play / next, tinted with the cover's accent. A new song's cover develops as a glint sweeps the card; play and pause morph into each other. Works with the app closed. |
 | 🔀 **Honest shuffle** | Cryptographic Fisher–Yates order, re-dealt every round. "Previous" retraces what you actually heard. |
 | 💾 **Picks up where you left off** | Queue and position restored after a restart; plays continue with random songs when a list ends. |
 | 📈 **Scrobbling** | "Now playing" and play counts back to Navidrome. |
@@ -49,6 +50,7 @@ app/src/main/java/com/madhava/zotify/
 ├── data/                  Subsonic API + auth interceptor, models, repository, login, favorites, playlists
 ├── playback/              PlaybackService, PlaybackQueue (queue, history, shuffle, resume), scrobbler
 ├── downloads/             offline downloads over Media3's DownloadManager, covers on the phone
+├── widget/                the home-screen widget (RemoteViews) and its commands
 └── ui/                    MainScreen, Home, Library, collection pages, player card, theme, components
 ```
 

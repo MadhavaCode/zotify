@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A soft band of light that sweeps across the card once when the song changes. Starts and
+     ends outside the card, so nothing shows before or after the sweep. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="400dp"
+            android:height="100dp"
+            android:viewportWidth="400"
+            android:viewportHeight="100">
+            <group
+                android:name="band"
+                android:translateX="-150">
+                <path android:pathData="M45,0 L135,0 L90,100 L0,100 Z">
+                    <aapt:attr name="android:fillColor">
+                        <gradient
+                            android:endX="135"
+                            android:endY="50"
+                            android:startX="0"
+                            android:startY="50"
+                            android:type="linear">
+                            <item android:color="#00FFFFFF" android:offset="0" />
+                            <item android:color="#0FFFFFFF" android:offset="0.35" />
+                            <item android:color="#1CFFFFFF" android:offset="0.5" />
+                            <item android:color="#0FFFFFFF" android:offset="0.65" />
+                            <item android:color="#00FFFFFF" android:offset="1" />
+                        </gradient>
+                    </aapt:attr>
+                </path>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="band">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="1100"
+                android:interpolator="@interpolator/widget_settle"
+                android:propertyName="translateX"
+                android:startOffset="90"
+                android:valueFrom="-150"
+                android:valueTo="420"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+    <!-- Holds the last frame: a ProgressBar starts its drawable over when it ends, and the
+         still widget replaces this one long before then. -->
+    <target android:name="band">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="2400"
+                android:propertyName="rotation"
+                android:valueFrom="0"
+                android:valueTo="0"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+</animated-vector>
