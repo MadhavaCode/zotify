@@ -35,6 +35,30 @@ class MusicRepository(private val api: SubsonicApi) {
     suspend fun songs(query: String, offset: Int, count: Int): List<Song> =
         call { api.search3(query.trim(), count, offset) }.searchResult3?.song.orEmpty().map { it.toSong() }
 
+    /**
+     * How many songs the library lists right now (the same songs as Home's "All songs").
+     *
+     * The server's scan status gives a count, but it can be off (it's updated by scans, and
+     * counts files missing from disk), so it's only the first guess: one-song pages then find
+     * exactly where the list ends, a binary search of about a dozen tiny requests.
+     */
+    suspend fun librarySize(): Int {
+        var listed = 0 // Every position below this has a song.
+        var end = call { api.getScanStatus() }.scanStatus?.count?.toInt()?.coerceAtLeast(1) ?: 1_000 // The first empty position, if the guess is right.
+        while (hasSongAt(end)) {
+            listed = end + 1
+            end *= 2
+        }
+        while (listed < end) {
+            val middle = (listed + end) / 2
+            if (hasSongAt(middle)) listed = middle + 1 else end = middle
+        }
+        return listed
+    }
+
+    private suspend fun hasSongAt(position: Int): Boolean =
+        call { api.search3("", 1, position) }.searchResult3?.song.orEmpty().isNotEmpty()
+
     /** One page of a genre's songs. */
     suspend fun songsByGenre(genre: String, offset: Int, count: Int): List<Song> =
         call { api.getSongsByGenre(genre, count, offset) }.songsByGenre?.song.orEmpty().map { it.toSong() }

@@ -1,5 +1,6 @@
 package com.madhava.zotify.ui.home
 
+import java.text.NumberFormat
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.core.VisibilityThreshold
@@ -311,8 +312,11 @@ private fun subtitleFor(state: HomeUiState): String? {
     val count = state.songs.size
     if (count == 0) return null // The empty / no-results message says it already.
     val plus = if (state.endReached) "" else "+"
+    val total = state.librarySize
     return when {
         state.songsQuery.isNotBlank() -> if (count == 1) "1 result" else "$count$plus results"
+        // The whole library, once the server has said how big it is ("4,126 songs").
+        total != null -> if (total == 1) "1 song" else "${NumberFormat.getIntegerInstance().format(total)} songs"
         count == 1 -> "1 song"
         else -> "$count$plus songs"
     }

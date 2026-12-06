@@ -24,7 +24,12 @@ class SubsonicResponse(
     val artist: ArtistDto? = null,
     val genres: GenresDto? = null,
     val starred2: Starred2Dto? = null,
+    val scanStatus: ScanStatusDto? = null,
 )
+
+/** The library scan; [count] is roughly how many songs it found. */
+@Serializable
+class ScanStatusDto(val count: Long? = null)
 
 @Serializable
 class SubsonicErrorDto(val code: Int, val message: String? = null)

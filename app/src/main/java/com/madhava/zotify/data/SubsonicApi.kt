@@ -93,6 +93,10 @@ interface SubsonicApi {
     @GET("getStarred2")
     suspend fun getStarred2(): SubsonicEnvelope
 
+    /** [ScanStatusDto.count]: roughly how many songs the library has. */
+    @GET("getScanStatus")
+    suspend fun getScanStatus(): SubsonicEnvelope
+
     @GET("getSongsByGenre")
     suspend fun getSongsByGenre(
         @Query("genre") genre: String,

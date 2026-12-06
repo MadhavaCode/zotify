@@ -37,6 +37,8 @@ data class HomeUiState(
     val error: AppError? = null,
     /** Loading the next page failed; stop auto-loading until a refresh. */
     val pageFailed: Boolean = false,
+    /** How many songs the whole library has, once the server has said. */
+    val librarySize: Int? = null,
 )
 
 /** A row of albums on Home, like "Recently played". [type] is Navidrome's name for the list. */
@@ -68,6 +70,7 @@ class HomeViewModel(
     init {
         load(reset = true)
         loadShelves(SHELVES.map { it.type })
+        loadLibrarySize()
         viewModelScope.launch {
             snapshotFlow { searchText.text.toString() }.drop(1).collect(::onQueryChange)
         }
@@ -84,6 +87,19 @@ class HomeViewModel(
         state = state.copy(refreshing = true)
         load(reset = true)
         loadShelves(SHELVES.map { it.type })
+        loadLibrarySize()
+    }
+
+    /** The library's size for Home's subtitle. An extra: if it fails, the subtitle counts what's loaded. */
+    private fun loadLibrarySize() {
+        viewModelScope.launch {
+            val size = try {
+                repository.librarySize()
+            } catch (_: AppErrorException) {
+                null
+            }
+            if (size != null && size > 0) state = state.copy(librarySize = size)
+        }
     }
 
     /**
