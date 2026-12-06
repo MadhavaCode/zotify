@@ -1,5 +1,6 @@
 package com.madhava.zotify.ui.components
 
+import androidx.compose.animation.SizeTransform
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.drawBehind
@@ -11,8 +12,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -538,8 +537,10 @@ internal fun PlayPauseButton(
                 else -> 2
             },
             transitionSpec = {
-                (fadeIn(spring(stiffness = Spring.StiffnessMedium)) + scaleIn(initialScale = 0.5f)) togetherWith
-                    (fadeOut() + scaleOut(targetScale = 0.5f))
+                // The new icon pops in as the old one shrinks away; the button itself stays put.
+                (fadeIn(Motion.fadeIn(160)) + scaleIn(Motion.pop(), initialScale = 0.55f)) togetherWith
+                    (fadeOut(Motion.fadeOut(100)) + scaleOut(Motion.fadeOut(140), targetScale = 0.55f)) using
+                    SizeTransform(clip = false)
             },
             label = "playPause",
         ) { mode ->

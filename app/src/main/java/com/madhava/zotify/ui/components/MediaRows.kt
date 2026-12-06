@@ -1,5 +1,6 @@
 package com.madhava.zotify.ui.components
 
+import com.madhava.zotify.ui.theme.Motion
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -64,6 +65,8 @@ fun MediaRow(
     val pressed by interaction.collectIsPressedAsState()
     val highlight by animateColorAsState(
         if (pressed) Color.White.copy(alpha = 0.06f) else Color.Transparent,
+        // Lights at once under the finger, fades gently after.
+        if (pressed) Motion.fadeIn(60) else Motion.fadeIn(280),
         label = "rowHighlight",
     )
     Row(

@@ -1,9 +1,9 @@
 package com.madhava.zotify.ui.components
 
+import com.madhava.zotify.ui.theme.Motion
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -68,15 +68,17 @@ fun ZTextField(
     val focused by interaction.collectIsFocusedAsState()
     val raised by animateFloatAsState(
         targetValue = if (focused || state.text.isNotEmpty()) 1f else 0f,
-        animationSpec = tween(180),
+        animationSpec = Motion.settle(),
         label = "labelRaise",
     )
     val borderColor by animateColorAsState(
         if (focused) ZColors.TextPrimary.copy(alpha = 0.35f) else ZColors.Hairline,
+        Motion.fadeIn(200),
         label = "fieldBorder",
     )
     val iconColor by animateColorAsState(
         if (focused) ZColors.TextPrimary else ZColors.TextTertiary,
+        Motion.fadeIn(200),
         label = "fieldIcon",
     )
     val shape = RoundedCornerShape(16.dp)
