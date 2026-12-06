@@ -2,6 +2,10 @@ package com.madhava.zotify.ui.login
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -46,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
@@ -53,12 +58,17 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.madhava.zotify.R
 import com.madhava.zotify.ui.components.IconCircleButton
 import com.madhava.zotify.ui.components.PrimaryButton
 import com.madhava.zotify.ui.components.ZTextField
+import com.madhava.zotify.ui.theme.Motion
 import com.madhava.zotify.ui.theme.ZColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -68,17 +78,16 @@ fun LoginScreen(viewModel: LoginViewModel) {
     val haptics = LocalHapticFeedback.current
     var showPassword by rememberSaveable { mutableStateOf(false) }
 
-    // Shake the form when sign-in fails.
+    // Shake the form when sign-in fails: a flick sideways that wobbles out on a loose spring.
     val shake = remember { Animatable(0f) }
     LaunchedEffect(state.failures) {
         if (state.failures == 0) return@LaunchedEffect
         haptics.performHapticFeedback(HapticFeedbackType.Reject)
-        for (x in listOf(14f, -11f, 8f, -5f, 2f, 0f)) shake.animateTo(x)
+        shake.animateTo(0f, ShakeSpring, initialVelocity = SHAKE_FLICK)
     }
 
-    // Fade + rise in on first show.
-    val appear = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { appear.animateTo(1f) }
+    // On first show the parts arrive one after another: the logo pops, the rest rises in.
+    val entrance = rememberEntrance(parts = 6)
 
     // With the keyboard up, tuck the logo away and keep the fields and button in view.
     val imeVisible = WindowInsets.isImeVisible
@@ -104,28 +113,23 @@ fun LoginScreen(viewModel: LoginViewModel) {
                     state.error != null -> (roomy - 64.dp).coerceAtLeast(16.dp)
                     else -> roomy
                 },
+                animationSpec = Motion.settle(Dp.VisibilityThreshold),
                 label = "topSpace",
             )
+            val formGap by animateDpAsState(if (imeVisible) 24.dp else 40.dp, Motion.settle(Dp.VisibilityThreshold), label = "formGap")
+            val bottomGap by animateDpAsState(if (imeVisible) 16.dp else 32.dp, Motion.settle(Dp.VisibilityThreshold), label = "bottomGap")
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .systemBarsPadding()
                     .imePadding()
                     .verticalScroll(scroll)
-                    .padding(horizontal = 24.dp)
-                    .graphicsLayer {
-                        alpha = appear.value
-                        translationY = (1f - appear.value) * 24.dp.toPx()
-                    },
+                    .padding(horizontal = 24.dp),
             ) {
                 Spacer(Modifier.height(topSpace))
-                AnimatedVisibility(
-                    visible = !imeVisible,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically(),
-                ) {
+                AnimatedVisibility(visible = !imeVisible, enter = TuckIn, exit = TuckOut) {
                     Column {
-                        LogoMark()
+                        LogoMark(Modifier.entrance(entrance, 0, pop = true))
                         Spacer(Modifier.height(28.dp))
                     }
                 }
@@ -133,22 +137,23 @@ fun LoginScreen(viewModel: LoginViewModel) {
                     text = "Zotify",
                     style = MaterialTheme.typography.displayLarge,
                     color = ZColors.TextPrimary,
+                    modifier = Modifier.entrance(entrance, 1),
                 )
-                AnimatedVisibility(
-                    visible = !imeVisible,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically(),
-                ) {
+                AnimatedVisibility(visible = !imeVisible, enter = TuckIn, exit = TuckOut) {
                     Text(
                         text = "Your music, streamed from home.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = ZColors.TextSecondary,
-                        modifier = Modifier.padding(top = 6.dp),
+                        modifier = Modifier.padding(top = 6.dp).entrance(entrance, 2),
                     )
                 }
-                Spacer(Modifier.height(if (imeVisible) 24.dp else 40.dp))
+                Spacer(Modifier.height(formGap))
 
-                Column(Modifier.graphicsLayer { translationX = shake.value.dp.toPx() }) {
+                Column(
+                    Modifier
+                        .entrance(entrance, 3)
+                        .graphicsLayer { translationX = shake.value.dp.toPx() },
+                ) {
                     // "Next" moves to the next field by default; "Done" signs in.
                     ZTextField(
                         state = viewModel.server,
@@ -202,12 +207,18 @@ fun LoginScreen(viewModel: LoginViewModel) {
                     )
                 }
 
+                // The note opens a space under the form, then fades in as it settles.
+                var lastError by remember { mutableStateOf("") }
+                state.error?.let { lastError = it }
                 AnimatedVisibility(
                     visible = state.error != null,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically(),
+                    enter = expandVertically(Motion.settle(IntSize.VisibilityThreshold), expandFrom = Alignment.Top) +
+                        fadeIn(Motion.fadeIn(240, delayMillis = 60)) +
+                        scaleIn(Motion.pop(), initialScale = 0.96f, transformOrigin = TransformOrigin(0.5f, 0f)),
+                    exit = shrinkVertically(Motion.settle(IntSize.VisibilityThreshold), shrinkTowards = Alignment.Top) +
+                        fadeOut(Motion.fadeOut(120)),
                 ) {
-                    ErrorNote(state.error.orEmpty())
+                    ErrorNote(lastError)
                 }
 
                 Spacer(Modifier.height(24.dp))
@@ -219,15 +230,11 @@ fun LoginScreen(viewModel: LoginViewModel) {
                     },
                     onClick = submit,
                     loading = state.loading,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().entrance(entrance, 4),
                 )
-                AnimatedVisibility(
-                    visible = !imeVisible,
-                    enter = fadeIn(),
-                    exit = fadeOut() + shrinkVertically(),
-                ) {
+                AnimatedVisibility(visible = !imeVisible, enter = TuckIn, exit = TuckOut) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 20.dp).entrance(entrance, 5),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -245,7 +252,7 @@ fun LoginScreen(viewModel: LoginViewModel) {
                         )
                     }
                 }
-                Spacer(Modifier.height(if (imeVisible) 16.dp else 32.dp))
+                Spacer(Modifier.height(bottomGap))
             }
         }
     }
@@ -253,10 +260,10 @@ fun LoginScreen(viewModel: LoginViewModel) {
 
 /** The app icon: the Z on a black tile. */
 @Composable
-private fun LogoMark() {
+private fun LogoMark(modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(percent = 24)
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(84.dp)
             .clip(shape)
             .background(ZColors.IconBlack)
@@ -288,3 +295,49 @@ private fun ErrorNote(message: String) {
         Text(message, style = MaterialTheme.typography.bodyMedium, color = ZColors.TextPrimary)
     }
 }
+
+/**
+ * One progress (0 → 1) per part of the screen, started a beat apart, so the parts arrive one
+ * after another. Runs once, when the screen first shows.
+ */
+@Composable
+private fun rememberEntrance(parts: Int): List<Animatable<Float, AnimationVector1D>> {
+    val steps = remember { List(parts) { Animatable(0f) } }
+    LaunchedEffect(Unit) {
+        steps.forEachIndexed { i, step ->
+            launch {
+                delay(ENTRANCE_START_MS + i * ENTRANCE_STAGGER_MS)
+                step.animateTo(1f, Motion.settle())
+            }
+        }
+    }
+    return steps
+}
+
+/** Part [index] of an entrance: fades and rises into place, or with [pop], grows in with a touch of overshoot. */
+private fun Modifier.entrance(steps: List<Animatable<Float, AnimationVector1D>>, index: Int, pop: Boolean = false) =
+    graphicsLayer {
+        val t = steps[index].value
+        alpha = t.coerceIn(0f, 1f)
+        if (pop) {
+            val grow = 0.86f + 0.14f * t
+            scaleX = grow
+            scaleY = grow
+        } else {
+            translationY = (1f - t) * ENTRANCE_RISE.toPx()
+        }
+    }
+
+/** The logo, subtitle and footer making way for the keyboard, and coming back. */
+private val TuckIn = expandVertically(Motion.settle(IntSize.VisibilityThreshold)) + fadeIn(Motion.fadeIn(220, delayMillis = 60))
+private val TuckOut = shrinkVertically(Motion.settle(IntSize.VisibilityThreshold)) + fadeOut(Motion.fadeOut(120))
+
+/** Loose enough to wobble a few times, damped enough to stop within half a second. */
+private val ShakeSpring = spring<Float>(dampingRatio = 0.25f, stiffness = 900f, visibilityThreshold = 0.1f)
+
+/** How hard the form is flicked sideways (dp per second): about 14 dp at the first swing. */
+private const val SHAKE_FLICK = 420f
+
+private const val ENTRANCE_START_MS = 60L
+private const val ENTRANCE_STAGGER_MS = 55L
+private val ENTRANCE_RISE = 18.dp
