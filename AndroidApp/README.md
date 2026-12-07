@@ -29,6 +29,7 @@ built to feel fast, physical and calm.
 | ⬇️ **Offline downloads** | Songs, albums, playlists and Liked Songs kept on the phone. Pauses without a connection and resumes by itself; offline playback skips what isn't downloaded. |
 | 📱 **Home-screen widget** | A 4x1 now-playing card: cover, title, artist, previous / play / next, tinted with the cover's accent. A new song's cover develops as a glint sweeps the card; play and pause morph into each other. Works with the app closed. |
 | 🔀 **Honest shuffle** | Cryptographic Fisher–Yates order, re-dealt every round. "Previous" retraces what you actually heard. |
+| 🔁 **Shared playback** | Plays from the same queue as the [desktop app](../DesktopApp/): skips, edits and seeks show on the other device at once, play moves the music over, likes and playlists update on both (see the [main README](../README.md)). |
 | 💾 **Picks up where you left off** | Queue and position restored after a restart; plays continue with random songs when a list ends. |
 | 📈 **Scrobbling** | "Now playing" and play counts back to Navidrome. |
 | 🎨 **Look & motion** | Dark theme in Geist, accent colour taken from the cover art, spring-based motion throughout (`ui/theme/Motion.kt`). |

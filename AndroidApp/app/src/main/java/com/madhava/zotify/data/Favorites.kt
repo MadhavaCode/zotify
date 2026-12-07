@@ -25,6 +25,10 @@ class Favorites(private val repository: MusicRepository, private val scope: Coro
     /** A like or unlike was saved (so the Liked Songs page can reload). */
     val changes: SharedFlow<Unit> = _changes.asSharedFlow()
 
+    private val _saved = MutableSharedFlow<Pair<String, Boolean>>(extraBufferCapacity = 8)
+    /** A like (true) or unlike made here was saved: the song and whether it's liked (for your other devices). */
+    val saved: SharedFlow<Pair<String, Boolean>> = _saved.asSharedFlow()
+
     private val _errors = MutableSharedFlow<AppError>(extraBufferCapacity = 4)
     val errors: SharedFlow<AppError> = _errors.asSharedFlow()
 
@@ -70,12 +74,35 @@ class Favorites(private val repository: MusicRepository, private val scope: Coro
             try {
                 if (like) repository.like(songId) else repository.unlike(songId)
                 _changes.emit(Unit)
+                _saved.emit(songId to like)
             } catch (e: AppErrorException) {
                 _ids.update { if (like) it - songId else it + songId }
                 _errors.emit(e.error)
             }
         }
         return like
+    }
+
+    /**
+     * Likes changed on another device (already saved on the server). [songId]: a single like or
+     * unlike, shown at once; otherwise all of them are fetched again.
+     */
+    fun changedElsewhere(songId: String? = null, liked: Boolean = false) {
+        if (songId != null) {
+            _ids.update { if (liked) it + songId else it - songId }
+            _changes.tryEmit(Unit)
+            return
+        }
+        loadJob?.cancel()
+        loadJob = scope.launch {
+            try {
+                _ids.value = repository.likedSongs().mapTo(HashSet()) { it.id }
+                loaded = true
+                _changes.emit(Unit)
+            } catch (_: AppErrorException) {
+                // Hearts show as they were; the next refresh tries again.
+            }
+        }
     }
 
     /** Forgets everything (signing out). */

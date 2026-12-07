@@ -143,6 +143,41 @@ class MusicRepository(private val api: SubsonicApi) {
         call { api.scrobble(songId, submission, startedAtMs) }
     }
 
+    // Shared playback between your devices (see QueueSync).
+
+    /** The play queue saved on the server, or null if there isn't one. */
+    suspend fun serverQueue(): ServerQueue? =
+        call { api.getPlayQueueByIndex() }.playQueueByIndex
+            ?.takeIf { it.entry.isNotEmpty() }
+            ?.let { ServerQueue(it.entry.map { song -> song.toSong() }, it.currentIndex ?: 0, it.position ?: 0L) }
+
+    suspend fun saveServerQueue(songIds: List<String>, currentIndex: Int, positionMs: Long) {
+        call { api.savePlayQueueByIndex(songIds, currentIndex, positionMs) }
+    }
+
+    suspend fun bookmarks(): List<Bookmark> =
+        call { api.getBookmarks() }.bookmarks?.bookmark.orEmpty().mapNotNull { mark ->
+            mark.entry?.id?.let { Bookmark(it, mark.position ?: 0L, mark.comment.orEmpty()) }
+        }
+
+    suspend fun saveBookmark(songId: String, positionMs: Long, comment: String) {
+        call { api.createBookmark(songId, positionMs, comment) }
+    }
+
+    suspend fun deleteBookmark(songId: String) {
+        call { api.deleteBookmark(songId) }
+    }
+
+    suspend fun nowPlaying(): List<PlayerNow> =
+        call { api.getNowPlaying() }.nowPlaying?.entry.orEmpty().map {
+            PlayerNow(it.playerName.orEmpty(), it.id, it.state, it.positionMs)
+        }
+
+    /** Tells the server this player's [state] ("playing", "paused", "stopped"); never counts a play. */
+    suspend fun reportPlayback(songId: String, positionMs: Long, state: String) {
+        call { api.reportPlayback(songId, positionMs, state) }
+    }
+
     /** Your liked songs, most recently liked first. */
     suspend fun likedSongs(): List<Song> =
         call { api.getStarred2() }.starred2?.song.orEmpty()

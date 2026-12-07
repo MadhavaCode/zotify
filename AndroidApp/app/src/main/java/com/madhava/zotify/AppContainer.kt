@@ -1,5 +1,7 @@
 package com.madhava.zotify
 
+import android.util.Log
+
 import com.madhava.zotify.widget.PlayerWidgets
 import android.content.Context
 import androidx.annotation.OptIn
@@ -22,6 +24,7 @@ import com.madhava.zotify.downloads.DownloadLibraryStore
 import com.madhava.zotify.downloads.Downloads
 import com.madhava.zotify.downloads.LocalCoverInterceptor
 import com.madhava.zotify.playback.PlaybackQueue
+import com.madhava.zotify.playback.QueueSync
 import com.madhava.zotify.playback.PlayerConnection
 import com.madhava.zotify.playback.QueueStore
 import java.io.File
@@ -29,6 +32,11 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import com.madhava.zotify.data.SessionState
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -124,14 +132,47 @@ class AppContainer(context: Context) {
     /** The play queue; the playback service attaches its player to it. Runs on the main thread. */
     private val queueStore = QueueStore(context.filesDir)
 
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** Shares the queue with your other devices: live over Tailscale, and kept on the server (the phone is client "zotify"). */
+    val sync = QueueSync(
+        repository,
+        SubsonicInterceptor.CLIENT_NAME,
+        context.filesDir,
+        mainScope,
+        credentials = { session.currentCredentials() },
+        listens = false,
+    ) { Log.i("QueueSync", it) }
+
     val queue = PlaybackQueue(
         repository,
         queueStore,
-        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        mainScope,
         isDownloaded = { songId -> downloads.isDownloaded(songId) },
+        sync = sync,
     )
 
+    init {
+        shareLibrary(mainScope)
+        // Signing in again (after signing out) starts sharing afresh.
+        mainScope.launch {
+            session.state.map { it is SessionState.LoggedIn }.distinctUntilChanged().drop(1).collect { signedIn ->
+                if (signedIn) queue.signedIn()
+            }
+        }
+    }
+
     val player = PlayerConnection(context, queue)
+
+    /** Likes and playlists changed here reach your other devices at once, and theirs reach this one. */
+    private fun shareLibrary(scope: CoroutineScope) {
+        scope.launch { favorites.saved.collect { (songId, liked) -> sync.libraryChanged(likes = true, song = songId, liked = liked) } }
+        scope.launch { playlists.saved.collect { sync.libraryChanged(playlists = true) } }
+        sync.onLibraryChanged = { change ->
+            if (change.likes) favorites.changedElsewhere(change.song, change.liked)
+            if (change.playlists) playlists.changedElsewhere()
+        }
+    }
 
     /** The home-screen widgets, kept up to date by the playback service. */
     val widgets = PlayerWidgets(context, queueStore, session, queue)

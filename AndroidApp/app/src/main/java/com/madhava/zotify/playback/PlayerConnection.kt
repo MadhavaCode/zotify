@@ -125,6 +125,8 @@ class PlayerConnection(private val context: Context, private val queue: Playback
     fun skipToNext() = withController { player ->
         if (player.hasNextMediaItem()) {
             player.seekToNextMediaItem()
+            // Another device plays: it skips there, and this one stays quiet.
+            if (queue.otherDevicePlays()) return@withController
             if (player.playerError != null || player.playbackState == Player.STATE_IDLE) player.prepare()
             player.play()
         }

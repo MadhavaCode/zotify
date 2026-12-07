@@ -25,6 +25,45 @@ class SubsonicResponse(
     val genres: GenresDto? = null,
     val starred2: Starred2Dto? = null,
     val scanStatus: ScanStatusDto? = null,
+    val playQueueByIndex: PlayQueueByIndexDto? = null,
+    val bookmarks: BookmarksDto? = null,
+    val nowPlaying: NowPlayingDto? = null,
+)
+
+/** The queue saved on the server (see QueueSync). [position] is in ms; [changed] is ISO 8601. */
+@Serializable
+class PlayQueueByIndexDto(
+    val currentIndex: Int? = null,
+    val position: Long? = null,
+    val changed: String? = null,
+    val changedBy: String? = null,
+    val entry: List<SongDto> = emptyList(),
+)
+
+@Serializable
+class BookmarksDto(val bookmark: List<BookmarkDto> = emptyList())
+
+@Serializable
+class BookmarkDto(
+    val position: Long? = null,
+    val comment: String? = null,
+    val changed: String? = null,
+    val entry: SongDto? = null,
+)
+
+@Serializable
+class NowPlayingDto(val entry: List<NowPlayingEntryDto> = emptyList())
+
+/** A song some player is on now. [state]/[positionMs] come from reportPlayback. */
+@Serializable
+class NowPlayingEntryDto(
+    val id: String,
+    val title: String? = null,
+    val username: String? = null,
+    val minutesAgo: Int? = null,
+    val playerName: String? = null,
+    val state: String? = null,
+    val positionMs: Long? = null,
 )
 
 /** The library scan; [count] is roughly how many songs it found. */
@@ -205,3 +244,13 @@ fun ArtistDto.toArtist() = Artist(
     coverArtId = coverArt,
     albumCount = albumCount ?: album.size,
 )
+
+/** The play queue saved on the server: [songs], the one at [currentIndex], [positionMs] into it. */
+class ServerQueue(val songs: List<Song>, val currentIndex: Int, val positionMs: Long)
+
+/** A bookmark: a place in a song, with a note. */
+class Bookmark(val songId: String, val positionMs: Long, val comment: String)
+
+/** What one of your players (by client name) is on now, as it last reported. */
+class PlayerNow(val player: String, val songId: String, val state: String?, val positionMs: Long?)
+

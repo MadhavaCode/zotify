@@ -17,14 +17,29 @@ fun isReservedPlaylistName(name: String): Boolean = name.trim().equals(DOWNLOADS
 class PlaylistEditor(private val repository: MusicRepository) {
     private val _changes = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
 
-    /** Fires after any playlist was created, changed or deleted. */
+    /** Fires after any playlist was created, changed or deleted (here or on another device). */
     val changes: SharedFlow<Unit> = _changes.asSharedFlow()
+
+    private val _saved = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    /** Fires after a playlist change made here was saved (for your other devices). */
+    val saved: SharedFlow<Unit> = _saved.asSharedFlow()
+
+    /** Playlists were changed on another device (already saved on the server): screens reload. */
+    fun changedElsewhere() {
+        _changes.tryEmit(Unit)
+    }
+
+    private suspend fun done() {
+        _changes.emit(Unit)
+        _saved.emit(Unit)
+    }
 
     /** A new playlist named [name], with [songIds] in it (if any). */
     suspend fun create(name: String, songIds: List<String> = emptyList()) {
         if (isReservedPlaylistName(name)) throw AppErrorException(AppError.ReservedName)
         repository.createPlaylist(name, songIds)
-        _changes.emit(Unit)
+        done()
     }
 
     /** Adds [songId] to the end of the playlist, unless it's in there already (then false). */
@@ -32,24 +47,24 @@ class PlaylistEditor(private val repository: MusicRepository) {
         val current = repository.playlist(playlistId)
         if (current.songs.any { it.id == songId }) return false
         repository.addToPlaylist(playlistId, listOf(songId))
-        _changes.emit(Unit)
+        done()
         return true
     }
 
     /** Removes the song at [index] (its position in the playlist). */
     suspend fun remove(playlistId: String, index: Int) {
         repository.removeFromPlaylist(playlistId, index)
-        _changes.emit(Unit)
+        done()
     }
 
     suspend fun rename(playlistId: String, name: String) {
         if (isReservedPlaylistName(name)) throw AppErrorException(AppError.ReservedName)
         repository.renamePlaylist(playlistId, name)
-        _changes.emit(Unit)
+        done()
     }
 
     suspend fun delete(playlistId: String) {
         repository.deletePlaylist(playlistId)
-        _changes.emit(Unit)
+        done()
     }
 }

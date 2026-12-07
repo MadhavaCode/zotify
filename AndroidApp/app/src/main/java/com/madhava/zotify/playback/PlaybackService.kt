@@ -133,7 +133,7 @@ class PlaybackService : MediaSessionService() {
                         resume(player)
                     }
                 }
-                else -> resume(player)
+                else -> queue.playAfterSync { resume(player) }
             }
         }
     }
@@ -213,13 +213,30 @@ class PlaybackService : MediaSessionService() {
     )
 
     /**
-     * The player as the lock screen, notification and headphones see it. "Previous" goes back
-     * through the songs you actually played (see [PlaybackQueue.skipToPrevious]) instead of
-     * the player's own idea of the song before, which with shuffle would be random.
+     * The player as the app, lock screen, notification and headphones see it. "Previous" goes
+     * back through the songs you actually played (see [PlaybackQueue.skipToPrevious]) instead of
+     * the player's own idea of the song before, which with shuffle would be random. Play first
+     * catches up with your other devices (see [PlaybackQueue.playAfterSync]).
      */
     private class QueuePlayer(player: ExoPlayer, private val queue: PlaybackQueue) : ForwardingPlayer(player) {
         override fun seekToPrevious() = queue.skipToPrevious()
         override fun seekToPreviousMediaItem() = queue.skipToPrevious()
+
+        override fun play() = queue.playAfterSync { super.play() }
+
+        override fun pause() {
+            queue.cancelPendingPlay()
+            super.pause()
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (playWhenReady) {
+                queue.playAfterSync { super.setPlayWhenReady(true) }
+            } else {
+                queue.cancelPendingPlay()
+                super.setPlayWhenReady(false)
+            }
+        }
     }
 
     /**

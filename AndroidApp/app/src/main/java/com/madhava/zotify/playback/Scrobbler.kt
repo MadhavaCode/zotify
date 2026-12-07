@@ -15,8 +15,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Tells Navidrome what you listen to ("scrobbling"). When a song starts playing it's sent as
- * "playing now"; once you've listened to 30 seconds of it, it counts as a play (play counts,
+ * Tells Navidrome what you listen to ("scrobbling"): once you've listened to 30 seconds of a
+ * song, it counts as a play (play counts,
  * "Most played", "Recently played"). Only time actually spent listening counts, so skipping
  * ahead or skipping the song early doesn't.
  */
@@ -69,9 +69,9 @@ class Scrobbler(private val player: Player, private val repository: MusicReposit
         if (counted || listeningSince != 0L) return
         listeningSince = SystemClock.elapsedRealtime()
         if (!sentNowPlaying) {
+            // "Playing now" itself (with play/pause and position) is reported by QueueSync.
             sentNowPlaying = true
             startedAtMs = System.currentTimeMillis()
-            send(id, submission = false)
         }
         val left = (playThresholdMs() - listenedMs).coerceAtLeast(0L)
         timer?.cancel()
@@ -79,7 +79,7 @@ class Scrobbler(private val player: Player, private val repository: MusicReposit
             delay(left)
             if (songId == id && !counted) {
                 counted = true
-                send(id, submission = true)
+                countPlay(id)
             }
         }
     }
@@ -98,15 +98,15 @@ class Scrobbler(private val player: Player, private val repository: MusicReposit
         return if (length in 1 until PLAY_THRESHOLD_MS) length * 3 / 4 else PLAY_THRESHOLD_MS
     }
 
-    private fun send(id: String, submission: Boolean) {
+    private fun countPlay(id: String) {
         val startedAt = startedAtMs
         scope.launch {
             try {
-                repository.scrobble(id, submission, startedAt)
-                Log.d(TAG, "Reported ${if (submission) "play" else "now playing"}: $id")
+                repository.scrobble(id, submission = true, startedAtMs = startedAt)
+                Log.d(TAG, "Reported a play: $id")
             } catch (e: AppErrorException) {
                 // Not worth bothering you about (e.g. Tailscale was off); the song still plays.
-                Log.w(TAG, "Couldn't report ${if (submission) "play" else "now playing"}: ${e.error.title}")
+                Log.w(TAG, "Couldn't report a play: ${e.error.title}")
             }
         }
     }

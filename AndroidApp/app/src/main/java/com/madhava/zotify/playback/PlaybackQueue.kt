@@ -73,6 +73,7 @@ class RemovedEntry(val item: MediaItem, val position: Int, val title: String)
  * - The library and genres are queued in batches and topped up as you listen.
  * - The queue and position are saved, and put back the next time the player starts.
  * - With no connection, songs that aren't downloaded are skipped (see [skipToDownloaded]).
+ * - The queue is shared with your other devices through the server ([sync], see [QueueSync]).
  */
 @OptIn(UnstableApi::class)
 class PlaybackQueue(
@@ -81,7 +82,8 @@ class PlaybackQueue(
     private val scope: CoroutineScope,
     /** Whether a song is downloaded to the phone in full (it plays with no connection). */
     private val isDownloaded: (songId: String) -> Boolean,
-) {
+    private val sync: QueueSync,
+) : QueueSyncHost {
     private var player: ExoPlayer? = null
 
     private val _source = MutableStateFlow<QueueSource>(QueueSource.WholeList())
@@ -133,6 +135,13 @@ class PlaybackQueue(
     /** Skipping to this downloaded song (no connection), so the song skipped isn't [history]. */
     private var skipTarget: String? = null
 
+    /** Play was pressed and waits for [QueueSync.beforePlay]. */
+    private var playJob: Job? = null
+
+    init {
+        sync.host = this
+    }
+
     /** Skips since something last played, so a queue that can't play at all doesn't go round forever. */
     private var skipsInARow = 0
 
@@ -142,6 +151,7 @@ class PlaybackQueue(
             if (shuffleModeEnabled) player?.let(::reshuffleFromCurrent)
             scheduleQueueSave()
             refreshUpNext()
+            sync.changed()
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -170,15 +180,37 @@ class PlaybackQueue(
             continueAfterList()
             savePosition()
             refreshUpNext()
+            sync.changed()
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            sync.changed()
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) sync.changed(seek = true)
         }
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) scheduleQueueSave()
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                scheduleQueueSave()
+                // Shared at once (Up next edits), not only once saved.
+                sync.changed()
+            }
             refreshUpNext()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying) skipsInARow = 0
+            if (isPlaying) {
+                skipsInARow = 0
+                // The device that plays keeps the queue going (one that only followed another didn't).
+                topUpIfLow()
+                continueAfterList()
+            }
             savePosition()
             if (isPlaying) startPositionSaver() else positionJob?.cancel()
         }
@@ -239,6 +271,38 @@ class PlaybackQueue(
         player.addListener(listener)
         restore(player)
         refreshUpNext()
+        // Then catch up with your other devices (a newer queue from one of them is taken over).
+        whenRestored { sync.start() }
+    }
+
+    /** Signed in again (after signing out): share from now on, after catching up. */
+    fun signedIn() {
+        if (player == null) return
+        whenRestored { sync.start() }
+    }
+
+    /** The app came to the front: catch up with your other devices. */
+    fun pullFromOtherDevices() {
+        if (player == null) return
+        whenRestored { sync.pull() }
+    }
+
+    /**
+     * Play was pressed (in the app, notification, lock screen, headphones or widget): if another
+     * of your devices has a newer queue, it's taken over first, then [play] runs.
+     */
+    fun playAfterSync(play: () -> Unit) {
+        playJob?.cancel()
+        playJob = scope.launch {
+            sync.beforePlay()
+            play()
+        }
+    }
+
+    /** Pause was pressed: a play still waiting for [playAfterSync] is dropped. */
+    fun cancelPendingPlay() {
+        playJob?.cancel()
+        playJob = null
     }
 
     /** The saved queue is still being read back after the service started. */
@@ -253,6 +317,8 @@ class PlaybackQueue(
     /** Called by the service before its player is released. */
     fun detach() {
         save()
+        sync.stopped()
+        cancelPendingPlay()
         player?.removeListener(listener)
         player = null
         _upNext.value = emptyList()
@@ -352,6 +418,8 @@ class PlaybackQueue(
 
     /** Stops playback, empties the queue and forgets the saved one (signing out). */
     fun clear() {
+        sync.reset()
+        cancelPendingPlay()
         startJob?.cancel()
         fetchJob?.cancel()
         saveQueueJob?.cancel()
@@ -385,6 +453,7 @@ class PlaybackQueue(
             saveQueueJob = scope.launch { writeQueue(player) }
         } else {
             savePosition()
+            sync.flush()
         }
     }
 
@@ -487,6 +556,9 @@ class PlaybackQueue(
     /** The song "previous" would go back to, if there is one (lets the app get its colors ready). */
     fun previousSong(): MediaItem? = history.lastOrNull()
 
+    /** Another device plays and this one follows it (paused here); see [QueueSync.otherDevicePlays]. */
+    fun otherDevicePlays(): Boolean = player?.isPlaying != true && sync.otherDevicePlays()
+
     /**
      * "Previous": back to the song that played before this one, retracing exactly what you
      * heard, with shuffle on or off. Next then brings you back to where you were.
@@ -496,6 +568,9 @@ class PlaybackQueue(
      */
     fun skipToPrevious(play: Boolean = false) {
         val player = player ?: return
+        // While another device plays, previous goes back there (this one stays quiet).
+        @Suppress("NAME_SHADOWING")
+        val play = play && !otherDevicePlays()
         val currentIndex = player.currentMediaItemIndex
         if (player.mediaItemCount == 0 || currentIndex == C.INDEX_UNSET) return
         touched = true
@@ -706,8 +781,7 @@ class PlaybackQueue(
             history.clear()
             position?.history?.mapNotNullTo(history) { byId[it] }
             savePosition()
-            continueAfterList()
-            // Not prepared: nothing streams until you press play.
+            // Not prepared: nothing streams until you press play (which also tops the queue up).
         }
     }
 
@@ -741,13 +815,111 @@ class PlaybackQueue(
         queueSavePending = false
         // Anything that moved while it was being written.
         savePosition()
+        sync.changed()
+    }
+
+    // Shared playback (QueueSyncHost)
+
+    override fun syncSnapshot(): QueueSnapshot? {
+        val player = player ?: return null
+        val count = player.mediaItemCount
+        val index = player.currentMediaItemIndex
+        if (count == 0 || index !in 0 until count) return null
+        val shuffle = player.shuffleModeEnabled
+        return QueueSnapshot(
+            historyIds = history.map { it.mediaId },
+            itemIds = List(count) { player.getMediaItemAt(it).mediaId },
+            currentIndex = index,
+            playOrder = if (shuffle) playOrder(player) else null,
+            shuffle = shuffle,
+            source = _source.value,
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            playing = player.playWhenReady,
+        )
+    }
+
+    override fun syncSongs(): Collection<Song> {
+        val player = player ?: return emptyList()
+        return List(player.mediaItemCount) { player.getMediaItemAt(it).toSong() } + history.map { it.toSong() }
+    }
+
+    override fun applyQueue(remote: RemoteQueue, keepPlaying: Boolean): Boolean {
+        val player = player ?: return false
+        if (_starting.value || remote.items.isEmpty() || remote.currentIndex !in remote.items.indices) return false
+        if (!keepPlaying && player.playWhenReady) return false
+        touched = true
+        startJob?.cancel()
+        fetchJob?.cancel()
+        backTarget = null
+        skipTarget = null
+        _source.value = remote.source
+        val ids = remote.items.map { it.id }
+        val target = remote.currentIndex
+        val count = player.mediaItemCount
+        val sameItems = count == ids.size && (0 until count).all { player.getMediaItemAt(it).mediaId == ids[it] }
+        val position = remote.positionMs
+        when {
+            sameItems -> when {
+                target != player.currentMediaItemIndex -> player.seekTo(target, position ?: 0L)
+                position != null -> player.seekTo(position)
+            }
+            keepPlaying && position == null && player.currentMediaItem?.mediaId == ids[target] -> {
+                // The song playing here carries on: everything around it is replaced.
+                val current = player.currentMediaItemIndex
+                if (current + 1 < count) player.removeMediaItems(current + 1, count)
+                if (current > 0) player.removeMediaItems(0, current)
+                player.addMediaItems(0, remote.items.subList(0, target).map { it.toMediaItem() })
+                player.addMediaItems(remote.items.subList(target + 1, ids.size).map { it.toMediaItem() })
+            }
+            else -> {
+                player.setMediaItems(remote.items.map { it.toMediaItem() }, target, position ?: 0L)
+                if (keepPlaying) player.prepare()
+            }
+        }
+        // Shuffle first (turning it on deals a new order), then the other device's own order.
+        if (player.shuffleModeEnabled != remote.shuffle) player.shuffleModeEnabled = remote.shuffle
+        val order = remote.playOrder
+        if (remote.shuffle && order != null && order.size == player.mediaItemCount && !order.contentEquals(playOrder(player))) {
+            player.setShuffleOrder(SecureShuffleOrder.of(order))
+        }
+        history.clear()
+        remote.history.mapTo(history) { it.toMediaItem() }
+        current = player.currentMediaItem
+        if (keepPlaying) {
+            topUpIfLow()
+            continueAfterList()
+        } else {
+            // Following another device: nothing is fetched or loaded here (it would stream for nothing).
+            fetchJob?.cancel()
+            if (player.playbackState != Player.STATE_IDLE) player.stop()
+        }
+        refreshUpNext()
+        savePosition()
+        return true
+    }
+
+    override fun followPosition(positionMs: Long) {
+        val player = player ?: return
+        if (player.playWhenReady || player.mediaItemCount == 0) return
+        player.seekTo(positionMs)
+    }
+
+    override fun pauseForOtherDevice() {
+        val player = player ?: return
+        cancelPendingPlay()
+        if (!player.playWhenReady) return
+        player.pause()
+        // Following now: no audio is kept loaded (it would stream for nothing).
+        player.stop()
+        _notices.tryEmit("Paused: playing on another device")
     }
 
     private fun startPositionSaver() {
         positionJob?.cancel()
         positionJob = scope.launch {
             while (isActive) {
-                delay(15_000)
+                // Often enough that a killed app comes back close to where it was.
+                delay(5_000)
                 savePosition()
             }
         }

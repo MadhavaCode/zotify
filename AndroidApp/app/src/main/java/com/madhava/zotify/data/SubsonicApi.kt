@@ -1,6 +1,9 @@
 package com.madhava.zotify.data
 
+import retrofit2.http.Field
+import retrofit2.http.FormUrlEncoded
 import retrofit2.http.GET
+import retrofit2.http.POST
 import retrofit2.http.Query
 import retrofit2.http.Tag
 
@@ -102,5 +105,57 @@ interface SubsonicApi {
         @Query("genre") genre: String,
         @Query("count") count: Int,
         @Query("offset") offset: Int,
+    ): SubsonicEnvelope
+
+    // Shared playback (see QueueSync): the queue every device of yours can pick up.
+
+    /** The queue saved on the server: songs, which one is current, and where in it. */
+    @GET("getPlayQueueByIndex")
+    suspend fun getPlayQueueByIndex(): SubsonicEnvelope
+
+    /**
+     * Saves the queue on the server. Sent as a form (OpenSubsonic "formPost"), since a long
+     * queue doesn't fit in a URL. [currentIndex] counts from 0; [positionMs] is in that song.
+     */
+    @FormUrlEncoded
+    @POST("savePlayQueueByIndex")
+    suspend fun savePlayQueueByIndex(
+        @Field("id") ids: List<String>,
+        @Field("currentIndex") currentIndex: Int,
+        @Field("position") positionMs: Long,
+    ): SubsonicEnvelope
+
+    /** Your bookmarks; one of them carries the queue's extras (see QueueSync). */
+    @GET("getBookmarks")
+    suspend fun getBookmarks(): SubsonicEnvelope
+
+    /** Bookmarks a song (replacing that song's bookmark). Sent as a form: [comment] can be long. */
+    @FormUrlEncoded
+    @POST("createBookmark")
+    suspend fun createBookmark(
+        @Field("id") id: String,
+        @Field("position") positionMs: Long,
+        @Field("comment") comment: String,
+    ): SubsonicEnvelope
+
+    @GET("deleteBookmark")
+    suspend fun deleteBookmark(@Query("id") id: String): SubsonicEnvelope
+
+    /** What every player of yours is playing right now, with its state and position. */
+    @GET("getNowPlaying")
+    suspend fun getNowPlaying(): SubsonicEnvelope
+
+    /**
+     * Tells the server this player's state ("starting", "playing", "paused", "stopped") and
+     * position, so the other devices can see it. [ignoreScrobble]: never counts as a play
+     * (the Scrobbler does that).
+     */
+    @GET("reportPlayback")
+    suspend fun reportPlayback(
+        @Query("mediaId") mediaId: String,
+        @Query("positionMs") positionMs: Long,
+        @Query("state") state: String,
+        @Query("mediaType") mediaType: String = "song",
+        @Query("ignoreScrobble") ignoreScrobble: Boolean = true,
     ): SubsonicEnvelope
 }
