@@ -4,12 +4,10 @@
 use zui::Color;
 use zui::geom::{Point, Rect};
 use zui::modifier::{Align, Arrangement, Modifier};
-use zui::paint::{Blend, Brush, Fill, Shape};
+use zui::paint::{Blend, Brush, Fill};
 use zui::transition::{Change, ContentTransform, SizeTransform, Visibility};
 use zui::ui::{Ui, hash_key};
 
-use super::buttons::{IconButton, icon_circle_button};
-use crate::assets::Icon;
 use crate::ui::theme::{colors, motion, typography};
 
 /// The room between the window's edges and what's on a page, the same on every page.
@@ -75,20 +73,6 @@ pub fn compact_top_bar(ui: &mut Ui, title: &str, visible: bool) {
             });
             ui.leaf(Modifier::new().fill_max_width().height(1.0).background(colors::HAIRLINE));
         });
-    });
-}
-
-/// The round back button that floats at the top left of a page.
-#[track_caller]
-pub fn back_button(ui: &mut Ui, modifier: Modifier, on_back: impl Fn() + 'static) {
-    top_corner_button(ui, Icon::ArrowBack, modifier.padding_start(8.0), on_back);
-}
-
-/// A round button floating in a top corner of a page (e.g. a page's ⋯ menu).
-#[track_caller]
-pub fn top_corner_button(ui: &mut Ui, icon: Icon, modifier: Modifier, on_click: impl Fn() + 'static) {
-    ui.boxed(modifier.padding_top(4.0).clip(Shape::CIRCLE).background(colors::BLACK.with_alpha(0.45)), Align::TOP_START, move |ui| {
-        icon_circle_button(ui, IconButton::new(icon).size(44.0, 24.0), Modifier::new(), on_click);
     });
 }
 

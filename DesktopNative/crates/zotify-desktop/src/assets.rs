@@ -20,8 +20,6 @@ pub static ICON_PNG: &[u8] = include_bytes!("../../../assets/icon.png");
 pub enum Icon {
     Add,
     Album,
-    ArrowBack,
-    ArrowForward,
     CheckCircle,
     Close,
     CloudOff,
@@ -62,8 +60,6 @@ impl Icon {
         match self {
             Icon::Add => include_str!("../../../assets/drawable/ic_add.xml"),
             Icon::Album => include_str!("../../../assets/drawable/ic_album.xml"),
-            Icon::ArrowBack => include_str!("../../../assets/drawable/ic_arrow_back.xml"),
-            Icon::ArrowForward => include_str!("../../../assets/drawable/ic_arrow_forward.xml"),
             Icon::CheckCircle => include_str!("../../../assets/drawable/ic_check_circle.xml"),
             Icon::Close => include_str!("../../../assets/drawable/ic_close.xml"),
             Icon::CloudOff => include_str!("../../../assets/drawable/ic_cloud_off.xml"),
@@ -129,8 +125,6 @@ pub fn window_icon() -> Option<winit::window::Icon> {
 const ALL: &[Icon] = &[
     Icon::Add,
     Icon::Album,
-    Icon::ArrowBack,
-    Icon::ArrowForward,
     Icon::CheckCircle,
     Icon::Close,
     Icon::CloudOff,

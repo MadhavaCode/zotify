@@ -19,8 +19,8 @@ use zui::ui::{LazyConfig, Ui};
 use crate::assets::Icon;
 use crate::ui::collection::view_model::{CollectionHeader, CollectionKind, CollectionViewModel};
 use crate::ui::components::accent::{Accents, accent, artwork_accent, vividness};
-use crate::ui::components::buttons::{primary_button, shuffle_button};
-use crate::ui::components::chrome::{SCREEN_GUTTER, ambient_glow, back_button, compact_top_bar, top_corner_button};
+use crate::ui::components::buttons::{primary_button, round_glass_button, shuffle_button};
+use crate::ui::components::chrome::{SCREEN_GUTTER, ambient_glow, compact_top_bar};
 use crate::ui::components::cover_art::{CoverOptions, cover_art};
 use crate::ui::components::pointer::remember_anchor;
 use crate::ui::components::pressable::pressable;
@@ -41,7 +41,6 @@ pub struct CollectionProps {
     pub on_open: Rc<dyn Fn(Route)>,
     pub on_song_more: Rc<dyn Fn(Song, Option<PlaylistSpot>, Option<Point>)>,
     pub on_playlist_menu: Rc<dyn Fn(String, String, Option<Point>)>,
-    pub on_back: Rc<dyn Fn()>,
     pub on_sign_out: Rc<dyn Fn()>,
     pub bottom_padding: f32,
 }
@@ -125,6 +124,13 @@ pub fn collection_screen(ui: &mut Ui, images: &Rc<Images>, accents: &Rc<Accents>
                 let (h, route, images, open) = (header.clone(), route.clone(), images2.clone(), p2.on_open.clone());
                 let can_play = !state.songs.is_empty();
                 let shuffle_starting = p2.shuffle_starting && matches!(route, Route::Genre { .. });
+                let more: Option<Rc<dyn Fn(Option<Point>)>> = match &route {
+                    Route::Playlist(id) => {
+                        let (menu, id, title) = (p2.on_playlist_menu.clone(), id.clone(), header.title.clone());
+                        Some(Rc::new(move |at| menu(id.clone(), title.clone(), at)))
+                    }
+                    _ => None,
+                };
                 scope.item(&"header", move |ui| {
                     let ls = ls.clone();
                     let (v, v2, source, now_id, open) = (v.clone(), v2.clone(), source.clone(), now_id.clone(), open.clone());
@@ -142,6 +148,7 @@ pub fn collection_screen(ui: &mut Ui, images: &Rc<Images>, accents: &Rc<Accents>
                         Rc::new(move || v.play_all()),
                         Rc::new(move || v2.toggle_shuffle(shuffle_on, &source, now_id.as_deref())),
                         Rc::new(move |id| open(Route::Artist(id))),
+                        more.clone(),
                     );
                 });
             }
@@ -218,16 +225,6 @@ pub fn collection_screen(ui: &mut Ui, images: &Rc<Images>, accents: &Rc<Accents>
 
         status_bar_scrim(ui);
         compact_top_bar(ui, header.as_ref().map(|h| h.title.as_str()).unwrap_or(""), collapsed && header.is_some());
-        let back = p.on_back.clone();
-        back_button(ui, Modifier::new(), move || back());
-        // A playlist's menu (rename, delete), across from Back; it opens under the button.
-        if let (Route::Playlist(id), Some(h)) = (&p.route, &header) {
-            let corner = remember_anchor(ui);
-            let (menu, id, title, c) = (p.on_playlist_menu.clone(), id.clone(), h.title.clone(), corner.clone());
-            top_corner_button(ui, Icon::MoreHoriz, corner.modifier(Modifier::new().align(Align::TOP_END).padding_end(8.0)), move || {
-                menu(id.clone(), title.clone(), c.bottom_end())
-            });
-        }
     });
 }
 
@@ -248,6 +245,8 @@ fn header_view(
     on_play: Rc<dyn Fn()>,
     on_shuffle: Rc<dyn Fn()>,
     on_open_artist: Rc<dyn Fn(String)>,
+    // A playlist's menu (rename, delete): a round ⋯ beside Shuffle; the menu opens under it.
+    on_more: Option<Rc<dyn Fn(Option<Point>)>>,
 ) {
     let scale = ui.scale();
     ui.column(modifier.fill_max_width(), Arrangement::Start, Align::TOP_START, |ui| {
@@ -312,13 +311,20 @@ fn header_view(
             }
             ui.spacer(Modifier::new().height(4.0));
             ui.text_line(header.details.as_str(), typography::BODY_SMALL, colors::TEXT_SECONDARY, Modifier::new());
-            if can_play {
+            if can_play || on_more.is_some() {
                 ui.spacer(Modifier::new().height(20.0));
                 ui.row(Modifier::new(), Arrangement::spaced_by(12.0), Align::CENTER, |ui| {
-                    let play = on_play.clone();
-                    primary_button(ui, "Play", Modifier::new().weight(1.0), Some(Icon::PlayArrow), false, true, move || play());
-                    let shuffle = on_shuffle.clone();
-                    shuffle_button(ui, shuffle_on, shuffle_starting, Modifier::new().weight(1.0), true, move || shuffle());
+                    if can_play {
+                        let play = on_play.clone();
+                        primary_button(ui, "Play", Modifier::new().weight(1.0), Some(Icon::PlayArrow), false, true, move || play());
+                        let shuffle = on_shuffle.clone();
+                        shuffle_button(ui, shuffle_on, shuffle_starting, Modifier::new().weight(1.0), true, move || shuffle());
+                    }
+                    if let Some(more) = on_more.clone() {
+                        let anchor = remember_anchor(ui);
+                        let a = anchor.clone();
+                        round_glass_button(ui, Icon::MoreHoriz, anchor.modifier(Modifier::new().tag("Playlist options")), move || more(a.bottom_end()));
+                    }
                 });
             }
             ui.spacer(Modifier::new().height(16.0));

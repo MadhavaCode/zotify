@@ -129,6 +129,19 @@ fn pill_button(
     });
 }
 
+/// A round button the height of the pills beside it, in the same dark glass (a page's ⋯ next
+/// to Play and Shuffle).
+#[track_caller]
+pub fn round_glass_button(ui: &mut Ui, icon: Icon, modifier: Modifier, on_click: impl Fn() + 'static) {
+    let (hover, hover_mod) = hover_light(ui, true);
+    let background = lerp(colors::SURFACE2, colors::TEXT_PRIMARY.with_alpha(colors::SURFACE2.alpha()), 0.08 * hover);
+    let m = pressable(ui, modifier.size(54.0).then(hover_mod), true, 0.9, on_click);
+    let m = m.clip(Shape::CIRCLE).background(background).border(1.0, colors::HAIRLINE, Shape::CIRCLE);
+    ui.boxed(m, Align::CENTER, move |ui| {
+        ui.icon(&icon.vector(), colors::TEXT_PRIMARY, Modifier::new().size(24.0));
+    });
+}
+
 /// IconCircleButton: a round icon button with a springy press.
 pub struct IconButton {
     pub icon: Icon,

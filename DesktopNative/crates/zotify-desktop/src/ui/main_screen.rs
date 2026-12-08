@@ -523,7 +523,7 @@ fn page(
                 CollectionViewModel::new(route.clone(), app.repository.clone(), app.queue.clone(), &app.playlists, app.favorites.clone(), show_error)
             }))
             .clone();
-            let (a1, a2, m) = (actions.clone(), actions.clone(), main.clone());
+            let (a1, a2) = (actions.clone(), actions.clone());
             collection_screen(
                 ui,
                 &app.images,
@@ -537,9 +537,6 @@ fn page(
                     on_open: open,
                     on_song_more: Rc::new(move |song, spot, at| a1.open_song_menu(song, spot, at)),
                     on_playlist_menu: Rc::new(move |id, name, at| a2.open_playlist_menu(id, name, at)),
-                    on_back: Rc::new(move || {
-                        m.navigator.back();
-                    }),
                     on_sign_out: sign_out,
                     bottom_padding: PAGE_BOTTOM,
                 },
