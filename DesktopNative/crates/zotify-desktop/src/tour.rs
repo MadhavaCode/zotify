@@ -17,7 +17,10 @@
 //!   key NAME           esc, enter, space, tab, f5, left, right, up, down, ctrl+f, ctrl+q,
 //!                      alt+left, backspace (or UiTour.kt's Escape, Space, Enter, F5, CtrlF, AltLeft)
 //!   type TEXT          types TEXT into the focused field
-//!   frames MS          counts frames drawn over MS (ZOTIFY_TOUR_FRAME_MS: time between frames)
+//!   frames MS          counts frames drawn over MS (ZOTIFY_TOUR_FRAME_MS: time between frames),
+//!                      their CPU time and the pixels painted again
+//!   record NAME        from now on every frame drawn is saved as DIR/NAME-NNN.ppm (frame by
+//!                      frame); `record off` stops
 //!   quit
 //! Safety: quits after 2 minutes without a command, and if memory passes 2.5 GB.
 
@@ -54,10 +57,14 @@ struct Tour {
     frames_drawn: u64,
     /// CPU time of the frames drawn (ms): total and the longest, for `frames`.
     frame_ms: (f64, f64),
+    /// Pixels painted again (the frames' damage), for `frames`.
+    painted_px: u64,
     shots: PathBuf,
     quit: Rc<Cell<bool>>,
     /// As the window: not shown yet, waiting for its content (since when).
     revealing: Option<Instant>,
+    /// `record`: the name frames are saved under and how many so far.
+    recording: Option<(String, u32)>,
 }
 
 fn rss_bytes() -> u64 {
@@ -90,13 +97,17 @@ impl Tour {
                 let frame_ns = self.started.elapsed().as_nanos() as i64;
                 let (app, quit) = (self.app.clone(), self.quit.clone());
                 let started = Instant::now();
-                self.engine.frame(w, h, self.scale, frame_ns, rebuild, &mut |u| {
+                let damage = self.engine.frame(w, h, self.scale, frame_ns, rebuild, &mut |u| {
                     let q = quit.clone();
                     ui::root::zotify_root(u, &app, Rc::new(move || q.set(true)));
                 });
+                self.painted_px += damage.iter().map(|r| r.w.max(0) as u64 * r.h.max(0) as u64).sum::<u64>();
                 let ms = started.elapsed().as_secs_f64() * 1000.0;
                 self.frame_ms = (self.frame_ms.0 + ms, self.frame_ms.1.max(ms));
                 self.frames_drawn += 1;
+                if self.recording.is_some() {
+                    self.save_recorded();
+                }
                 // As the window does: a running animation asks for the next frame.
                 if zui::anim::any_running() {
                     self.dirty.set(true);
@@ -124,6 +135,19 @@ impl Tour {
                 break;
             }
             std::thread::sleep(Duration::from_millis(frame_ms()).min(end - now));
+        }
+    }
+
+    /// `record`: the frame just drawn, as a PPM (quick to write, so frames stay close).
+    fn save_recorded(&mut self) {
+        let Some((name, n)) = self.recording.as_mut() else { return };
+        let Some(frame) = self.engine.renderer.frame() else { return };
+        let path = self.shots.join(format!("{name}-{n:03}.ppm"));
+        *n += 1;
+        let mut out = format!("P6\n{} {}\n255\n", frame.width(), frame.height()).into_bytes();
+        out.extend(frame.data().as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]));
+        if let Err(e) = std::fs::write(&path, out) {
+            eprintln!("record: {e}");
         }
     }
 
@@ -327,10 +351,20 @@ impl Tour {
             "frames" => {
                 let before = self.frames_drawn;
                 self.frame_ms = (0.0, 0.0);
+                self.painted_px = 0;
                 self.pump(rest.parse().map_err(|_| "frames MS")?);
                 let n = self.frames_drawn - before;
                 let average = if n > 0 { self.frame_ms.0 / n as f64 } else { 0.0 };
-                println!("frames {n} in {rest} ms (CPU per frame: {average:.1} ms average, {:.1} ms longest)", self.frame_ms.1);
+                let painted = self.painted_px as f64 / 1e6;
+                println!("frames {n} in {rest} ms (CPU per frame: {average:.1} ms average, {:.1} ms longest; {painted:.1} Mpx painted)", self.frame_ms.1);
+            }
+            "record" => {
+                if let Some((name, n)) = self.recording.take() {
+                    println!("recorded {n} frames as {name}");
+                }
+                if rest != "off" {
+                    self.recording = Some((rest.to_string(), 0));
+                }
             }
             "quit" => return Ok(false),
             other => return Err(format!("unknown command {other}")),
@@ -377,6 +411,8 @@ pub fn run(file: &Path, shots: &Path) -> i32 {
         draw_dirty,
         started,
         frames_drawn: 0,
+        painted_px: 0,
+        recording: None,
         frame_ms: (0.0, 0.0),
         shots: shots.to_path_buf(),
         quit: Rc::new(Cell::new(false)),
