@@ -44,6 +44,68 @@ pub struct LayoutInfo {
     pub viewport: (i32, i32),
     pub before_padding: i32,
     pub after_padding: i32,
+    pub vertical: bool,
+    /// Lines just past the ones on screen whose sizes are known from earlier layouts (one entry
+    /// per line: its first item before the screen, its last after), so a wheel step aims at
+    /// their real edges.
+    pub beyond: Vec<ItemInfo>,
+}
+
+impl LayoutInfo {
+    fn main_viewport(&self) -> i32 {
+        if self.vertical { self.viewport.1 } else { self.viewport.0 }
+    }
+
+    /// The scroll distances (px, from where the list is now) that put an edge where the list
+    /// may rest: a line's start at the viewport's start, the list's very top (padding shown),
+    /// its very end. Known lines exactly; past them, one line pitch at a time, covering lo..hi.
+    /// Also the top and the end, when they're laid out (nothing lies past them).
+    fn rest_edges(&self, lo: f32, hi: f32) -> (Vec<f32>, Option<f32>, Option<f32>) {
+        let all = || self.visible.iter().chain(self.beyond.iter());
+        let mut starts: Vec<i32> = all().map(|i| i.offset).collect();
+        starts.sort_unstable();
+        starts.dedup();
+        let (Some(first), Some(last)) = (all().min_by_key(|i| i.index), all().max_by_key(|i| i.index)) else {
+            return (Vec::new(), None, None);
+        };
+        let mut edges: Vec<f32> = starts.iter().map(|&o| o as f32).collect();
+        let top = (first.index == 0).then(|| (first.offset - self.before_padding) as f32);
+        let end =
+            (last.index + 1 == self.total).then(|| ((last.offset + last.size + self.after_padding - self.main_viewport()) as f32).max(top.unwrap_or(0.0)));
+        edges.extend(top);
+        edges.extend(end);
+        // Beyond the lines laid out: steps of the nearest known pitch.
+        let pitch = |a: i32, b: i32, fallback: i32| ((b - a).max(fallback)).max(1) as f32;
+        if end.is_none()
+            && let Some(&l) = starts.last()
+        {
+            let p = if starts.len() >= 2 { pitch(starts[starts.len() - 2], l, 1) } else { (last.size.max(1)) as f32 };
+            let mut e = l as f32 + p;
+            for _ in 0..500 {
+                if e > hi + p {
+                    break;
+                }
+                edges.push(e);
+                e += p;
+            }
+        }
+        if top.is_none()
+            && let Some(&f) = starts.first()
+        {
+            let p = if starts.len() >= 2 { pitch(f, starts[1], 1) } else { (first.size.max(1)) as f32 };
+            let mut e = f as f32 - p;
+            for _ in 0..500 {
+                if e < lo - p {
+                    break;
+                }
+                edges.push(e);
+                e -= p;
+            }
+        }
+        // Nothing past the ends.
+        edges.retain(|&e| top.is_none_or(|t| e >= t - 0.5) && end.is_none_or(|n| e <= n + 0.5));
+        (edges, top, end)
+    }
 }
 
 struct ItemAnim {
@@ -193,7 +255,12 @@ impl LazyState {
                 a
             }
         };
-        let target = self.scroll_target.get() + delta;
+        // Where the glide was heading (from the layout on screen), and where it heads now: the
+        // edge between two lines nearest where the step would land, at least one line on, so a
+        // glide never stops part-way into a row.
+        let ahead = self.scroll_target.get() - self.scroll_done.get() + self.pending.get();
+        let landing = self.landing(ahead, ahead + delta);
+        let target = self.scroll_target.get() + (landing - ahead);
         self.scroll_target.set(target);
         let this = Rc::downgrade(self);
         let a = anim.clone();
@@ -205,6 +272,10 @@ impl LazyState {
                 state.scroll_anim.borrow_mut().take();
                 state.scroll_job.borrow_mut().take();
                 state.in_progress.set(state.in_progress.get().saturating_sub(1));
+                // Whatever of the glide the layout hasn't taken yet still applies.
+                let left = a.value() - state.scroll_done.get();
+                state.pending.set(state.pending.get() + left);
+                state.settle_on_edge(target.signum());
                 crate::request_frame();
             }
         });
@@ -212,6 +283,37 @@ impl LazyState {
             old.cancel();
         }
         crate::request_frame();
+    }
+
+    /// The rest edge nearest [to] that lies beyond [from] in the direction of travel ([to]
+    /// itself if none is known).
+    fn landing(&self, from: f32, to: f32) -> f32 {
+        let dir = (to - from).signum();
+        let info = self.info.borrow();
+        let (edges, top, end) = info.rest_edges(from.min(to), from.max(to));
+        let landing = edges.into_iter().filter(|e| (e - from) * dir > 0.5).min_by(|a, b| (a - to).abs().total_cmp(&(b - to).abs())).unwrap_or(to);
+        // Never aimed past an end (the list would stop there anyway).
+        let landing = top.map_or(landing, |t| landing.max(t));
+        end.map_or(landing, |n| landing.min(n))
+    }
+
+    /// After a wheel glide: if it came to rest between two edges (lines nobody had measured yet
+    /// turned out a different size), a short glide on to the next one in its direction.
+    fn settle_on_edge(self: &Rc<Self>, dir: f32) {
+        let ahead = self.pending.get();
+        let correction = {
+            let info = self.info.borrow();
+            let reach = info.main_viewport() as f32;
+            let (edges, top, end) = info.rest_edges(ahead - reach, ahead + reach);
+            // Where the list will really be (it can't pass its ends).
+            let at = top.map_or(ahead, |t| ahead.max(t));
+            let at = end.map_or(at, |n| at.min(n));
+            // On in the direction it was going (never back where it came from).
+            edges.into_iter().map(|e| e - at).filter(|c| c * dir > -0.5).min_by(|a, b| a.abs().total_cmp(&b.abs())).filter(|c| c.abs() > 0.5)
+        };
+        if let Some(c) = correction {
+            self.animate_scroll_by(c, Spec::tween(220, 0, crate::anim::linear_out_slow_in()));
+        }
     }
 
     /// Moves the glide forward (called each frame before layout).
@@ -238,6 +340,7 @@ impl LazyState {
                 self.cancel_scroll_animation();
                 *self.scroll_anim.borrow_mut() = Some(anim.clone());
                 self.scroll_done.set(0.0);
+                self.scroll_target.set(distance as f32);
                 self.in_progress.set(self.in_progress.get() + 1);
                 let job = zrt::rt::spawn(async move {
                     let end = anim.animate_to(distance as f32, Spec::default_spring()).await;
@@ -281,6 +384,8 @@ impl LazyState {
         self.cancel_scroll_animation();
         *self.scroll_anim.borrow_mut() = Some(anim.clone());
         self.scroll_done.set(0.0);
+        // A wheel step arriving meanwhile carries on from where this one is heading.
+        self.scroll_target.set(delta);
         self.in_progress.set(self.in_progress.get() + 1);
         let job = zrt::rt::spawn(async move {
             let end = anim.animate_to(delta, spec).await;
@@ -762,9 +867,54 @@ pub fn measure(tree: &mut Tree, id: NodeId, lazy: &Rc<LazyNode>, c: Constraints)
     let used = if main_max == INF { content_end + after } else { (content_end + after).min(viewport) };
     let cross_size = max_cross + cross_before + cross_after;
     let (w, h) = if vertical { (c.constrain_w(cross_size), c.constrain_h(used)) } else { (c.constrain_w(used), c.constrain_h(cross_size)) };
-    *state.info.borrow_mut() = LayoutInfo { visible, total, viewport: (w, h), before_padding: before, after_padding: after };
+    let beyond = known_lines_beyond(state, &visible, &line_of, &lines.line_starts, keys, total, spacing, viewport);
+    *state.info.borrow_mut() = LayoutInfo { visible, total, viewport: (w, h), before_padding: before, after_padding: after, vertical, beyond };
     let _ = id;
     (w, h)
+}
+
+/// The lines within two screens before and after the ones laid out whose sizes earlier layouts
+/// left behind (stopping at the first unknown one), with where they'd be.
+#[allow(clippy::too_many_arguments)]
+fn known_lines_beyond(
+    state: &LazyState,
+    visible: &[ItemInfo],
+    line_of: &[usize],
+    line_starts: &[usize],
+    keys: &[Key],
+    total: usize,
+    spacing: i32,
+    viewport: i32,
+) -> Vec<ItemInfo> {
+    let mut out = Vec::new();
+    let (Some(first), Some(last)) = (visible.iter().min_by_key(|i| i.index), visible.iter().max_by_key(|i| i.index)) else {
+        return out;
+    };
+    let sizes = state.sizes.borrow();
+    let items = |l: usize| line_starts[l]..line_starts.get(l + 1).copied().unwrap_or(total);
+    let size = |l: usize| items(l).filter_map(|i| keys.get(i).and_then(|k| sizes.get(k)).copied()).max();
+    let reach = viewport.saturating_mul(2);
+    let (Some(&first_line), Some(&last_line)) = (line_of.get(first.index), line_of.get(last.index)) else {
+        return out;
+    };
+    let mut pos = first.offset;
+    let mut l = first_line;
+    while l > 0 && first.offset - pos < reach {
+        l -= 1;
+        let Some(s) = size(l) else { break };
+        pos -= s + spacing;
+        out.push(ItemInfo { index: items(l).start, key: 0, offset: pos, size: s });
+    }
+    let last_size = visible.iter().filter(|i| line_of.get(i.index) == Some(&last_line)).map(|i| i.size).max().unwrap_or(last.size);
+    let mut pos = last.offset + last_size + spacing;
+    let mut l = last_line + 1;
+    while l < line_starts.len() && pos - last.offset < reach {
+        let Some(s) = size(l) else { break };
+        out.push(ItemInfo { index: items(l).end - 1, key: 0, offset: pos, size: s });
+        pos += s + spacing;
+        l += 1;
+    }
+    out
 }
 
 fn main_of(v: (f32, f32), vertical: bool) -> f32 {
@@ -811,6 +961,63 @@ pub fn item_animation_of(mods: &[Mod]) -> Option<ItemAnimation> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lines(first_index: usize, first_offset: i32, count: usize, size: i32, gap: i32, total: usize) -> LayoutInfo {
+        let visible =
+            (0..count).map(|n| ItemInfo { index: first_index + n, key: Key::default(), offset: first_offset + n as i32 * (size + gap), size }).collect();
+        LayoutInfo { visible, total, viewport: (800, 600), before_padding: 0, after_padding: 16, vertical: true, beyond: Vec::new() }
+    }
+
+    fn landing(info: LayoutInfo, from: f32, to: f32) -> f32 {
+        let state = LazyState::new(0, 0);
+        *state.info.borrow_mut() = info;
+        state.landing(from, to)
+    }
+
+    #[test]
+    fn wheel_steps_land_between_rows() {
+        // 60 px rows, the first one 20 px above the top.
+        let info = || lines(5, -20, 12, 56, 4, 100);
+        assert_eq!(landing(info(), 0.0, 95.0), 100.0);
+        assert_eq!(landing(info(), 0.0, 30.0), 40.0, "at least one row on");
+        assert_eq!(landing(info(), 0.0, -95.0), -80.0, "above the laid-out rows: one pitch at a time");
+        assert_eq!(landing(info(), 100.0, 195.0), 220.0);
+        // Far past the rows laid out: still a row edge.
+        assert_eq!(landing(info(), 0.0, 1000.0) % 60.0, 40.0);
+    }
+
+    #[test]
+    fn wheel_steps_stop_at_the_ends() {
+        // The last rows: the end is a resting place, nothing past it.
+        let end = lines(90, 0, 10, 56, 4, 100);
+        let stop = (9 * 60 + 56 + 16 - 600) as f32;
+        assert_eq!(landing(end, 0.0, 400.0), stop);
+        // The top: padding shown, nothing above it.
+        let mut top = lines(0, 30, 10, 56, 4, 100);
+        top.before_padding = 30;
+        assert_eq!(landing(top, 0.0, -95.0), 0.0);
+    }
+
+    #[test]
+    fn lines_seen_before_give_their_real_edges() {
+        // Song rows on screen; above them a 450 px header laid out earlier (its size is known).
+        let mut info = lines(1, 0, 10, 56, 4, 100);
+        info.beyond.push(ItemInfo { index: 0, key: 0, offset: -454, size: 450 });
+        info.before_padding = 56;
+        assert_eq!(landing(info.clone(), 0.0, -95.0), -454.0, "onto the header, not a row's height into it");
+        assert_eq!(landing(info, -454.0, -549.0), -510.0, "then the very top, padding shown");
+    }
+
+    #[test]
+    fn grid_lines_count_once() {
+        let mut info = lines(0, 0, 0, 0, 0, 40);
+        for line in 0..4 {
+            for col in 0..5 {
+                info.visible.push(ItemInfo { index: line * 5 + col, key: Key::default(), offset: line as i32 * 250, size: 240 });
+            }
+        }
+        assert_eq!(landing(info, 0.0, 95.0), 250.0);
+    }
 
     use crate::Color;
     use crate::engine::Engine;
