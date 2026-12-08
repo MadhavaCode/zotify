@@ -2,6 +2,10 @@
 //! events into zui input, draws frames only when something changed, and presents only the
 //! damaged pixels. Between events the main thread sleeps: no timer runs unless an animation or
 //! a scheduled task needs one.
+//!
+//! A newly opened window isn't shown until its content is whole: frames are built offscreen
+//! (animations landing at once) until nothing the first screen needs is on its way, or
+//! [REVEAL_MAX_MS] has passed, and that frame is the first one presented.
 
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
@@ -50,8 +54,15 @@ impl HostHandle {
     }
 }
 
+/// The longest a newly opened window waits for its content before showing anyway.
+const REVEAL_MAX_MS: i64 = 1_000;
+
 /// What the app does with the window.
 pub trait Shell {
+    /// Whether a newly opened window waits until its content is ready before it shows.
+    fn hold_first_frame(&mut self) -> bool;
+    /// Whether anything the window's first frame needs is still on its way.
+    fn still_loading(&mut self) -> bool;
     /// Builds the window's content.
     fn build(&mut self, ui: &mut Ui);
     /// Keys before anything focused sees them (the window's onPreviewKeyEvent).
@@ -105,6 +116,8 @@ pub struct Host<S: Shell> {
     trace_events: bool,
     /// Last pointer position (physical px), for button events.
     pointer: Option<PhysicalPosition<f64>>,
+    /// While a newly opened window waits for its content: when it was opened.
+    revealing: Option<Instant>,
 }
 
 impl<S: Shell> Host<S> {
@@ -135,6 +148,7 @@ impl<S: Shell> Host<S> {
             frame_stats: std::env::var_os("ZOTIFY_FRAME_STATS").is_some(),
             trace_events: std::env::var_os("ZOTIFY_TRACE_EVENTS").is_some(),
             pointer: None,
+            revealing: None,
         }
     }
 
@@ -216,6 +230,16 @@ impl<S: Shell> Host<S> {
         });
         self.engine.full_repaint = true;
         self.dirty.set(true);
+        if self.shell.hold_first_frame() {
+            self.revealing = Some(Instant::now());
+            zui::anim::set_instant(true);
+            self.engine.hold_paint = true;
+            // Shows by then whatever is still missing.
+            rt::spawn(async {
+                rt::sleep_ms(REVEAL_MAX_MS).await;
+                zui::request_frame();
+            });
+        }
         self.shell.window_shown(true);
         window.request_redraw();
         self.redraw_requested = true;
@@ -241,6 +265,9 @@ impl<S: Shell> Host<S> {
         self.engine.reset();
         self.engine.release();
         self.context = None;
+        self.revealing = None;
+        zui::anim::set_instant(false);
+        self.engine.hold_paint = false;
         crate::system::libc::trim_memory();
         self.wanted = false;
         self.redraw_requested = false;
@@ -284,9 +311,28 @@ impl<S: Shell> Host<S> {
         let rebuild = self.dirty.replace(false);
         self.draw_dirty.set(false);
         let shell = &mut self.shell;
-        let damage = self.engine.frame(w as i32, h as i32, scale, frame_ns, rebuild, &mut |ui| shell.build(ui));
+        let mut damage = self.engine.frame(w as i32, h as i32, scale, frame_ns, rebuild, &mut |ui| shell.build(ui));
         // Work the frame started (effects) may already want another.
         rt::run_ready();
+        if let Some(opened) = self.revealing {
+            // Whole: nothing on its way, nothing moving, nothing changed since this frame.
+            let whole = !self.shell.still_loading() && !zui::anim::any_running() && !self.dirty.get() && !self.draw_dirty.get();
+            let waited = opened.elapsed().as_millis() as i64;
+            if !whole && waited < REVEAL_MAX_MS {
+                if zui::anim::any_running() {
+                    self.dirty.set(true);
+                }
+                return;
+            }
+            self.revealing = None;
+            zui::anim::set_instant(false);
+            // Built offscreen until now: paint it whole, once.
+            self.engine.hold_paint = false;
+            damage = self.engine.paint(w as i32, h as i32, scale);
+            if self.trace_events || self.frame_stats {
+                eprintln!("window shown after {waited} ms{}", if whole { "" } else { " (still loading)" });
+            }
+        }
         let Some(open) = &mut self.open else { return };
         let cursor = self.engine.cursor();
         if cursor != open.cursor {

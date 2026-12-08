@@ -2,4 +2,5 @@
 
 pub mod header;
 pub mod screen;
+pub mod snapshot;
 pub mod view_model;

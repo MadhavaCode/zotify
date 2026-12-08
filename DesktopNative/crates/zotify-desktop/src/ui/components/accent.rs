@@ -10,7 +10,8 @@ use zui::Color;
 use zui::anim::Spec;
 use zui::ui::Ui;
 
-use crate::ui::images::Images;
+use crate::ui::images::{self, Images};
+use crate::ui::reveal::Hold;
 use crate::ui::theme::{colors, motion};
 
 /// How long a song change takes on screen: the accent color, cover and title all move together.
@@ -71,7 +72,11 @@ impl Accents {
                 let done = Deferred::new();
                 self.loading.borrow_mut().insert(id.to_string(), done.clone());
                 let (me, key, finished) = (self.clone(), id.to_string(), done.clone());
+                // A newly opened window shows with its accent in place, not shifting into it
+                // (when the cover is on the disk; one the server must send can't be waited for).
+                let hold = images::on_disk(&accent_url(id)).then(Hold::new);
                 rt::spawn(async move {
+                    let _hold = hold;
                     if let Some(accent) = me.work_out(&key).await {
                         me.put(&key, accent);
                     }
@@ -86,7 +91,7 @@ impl Accents {
     }
 
     async fn work_out(self: &Rc<Self>, id: &str) -> Option<Color> {
-        let pixmap = self.images.decode_fit_now(&urls::cover_art(id, cover_size::SMALL, None), 48, 48).await?;
+        let pixmap = self.images.decode_fit_now(&accent_url(id), 48, 48).await?;
         let pixels: Vec<u32> = pixmap
             .pixels()
             .iter()
@@ -97,6 +102,11 @@ impl Accents {
             .collect();
         Some(accent_from(&pixels))
     }
+}
+
+/// The small cover an accent is worked out from.
+fn accent_url(id: &str) -> String {
+    urls::cover_art(id, cover_size::SMALL, None)
 }
 
 /// rememberArtworkAccent(coverArtId, upcoming).

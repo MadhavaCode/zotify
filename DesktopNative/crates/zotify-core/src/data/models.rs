@@ -349,7 +349,9 @@ pub struct Playlist {
     pub changed: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Kept in Home's snapshot on the desktop.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Album {
     pub id: String,
     pub name: String,

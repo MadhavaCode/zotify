@@ -1,6 +1,11 @@
 //! Home's state (HomeViewModel.kt): rows of albums (recently played, most played, recently
 //! added, random), then every song, page by page (never the whole library at once), with
 //! search and shuffle-everything.
+//!
+//! It opens with what it showed last time (its snapshot), so a new window shows Home whole at
+//! once, then takes the server's fresh answers. The random row is the exception: the one shown
+//! was fetched last time, and the one fetched now is for next time (its covers put on the disk
+//! meanwhile), so it never swaps under you as the window opens.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -10,12 +15,19 @@ use std::rc::Rc;
 
 use zotify_core::data::error::AppError;
 use zotify_core::data::models::{Album, Song};
+use zotify_core::data::network::network_problem;
 use zotify_core::data::repository::{MusicRepository, join_limited};
+use zotify_core::data::session_store::SessionStore;
+use zotify_core::data::urls::{self, cover_size};
 use zotify_core::playback::queue::PlaybackQueue;
 use zotify_core::playback::source::QueueSource;
 use zrt::flow::StateFlow;
 use zrt::rt::{self, Job};
 use zui::textfield::TextFieldState;
+
+use super::snapshot::{self, HomeSnapshot, SavedShelf};
+use crate::ui::images::Images;
+use crate::ui::reveal::Hold;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct HomeUiState {
@@ -66,9 +78,11 @@ const PAGE_SIZE: i32 = 100;
 const SHELF_SIZE: i32 = 15;
 const RECENT: &str = "recent";
 const FREQUENT: &str = "frequent";
+const NEWEST: &str = "newest";
+const RANDOM: &str = "random";
 
 fn shelves() -> Vec<AlbumShelf> {
-    [(RECENT, "Recently played"), (FREQUENT, "Most played"), ("newest", "Recently added"), ("random", "Random albums")]
+    [(RECENT, "Recently played"), (FREQUENT, "Most played"), (NEWEST, "Recently added"), (RANDOM, "Random albums")]
         .into_iter()
         .map(|(kind, title)| AlbumShelf { kind, title, albums: Rc::new(Vec::new()) })
         .collect()
@@ -77,6 +91,10 @@ fn shelves() -> Vec<AlbumShelf> {
 pub struct HomeViewModel {
     repository: Rc<MusicRepository>,
     queue: Rc<PlaybackQueue>,
+    images: Rc<Images>,
+    session: Rc<SessionStore>,
+    /// Whose Home this is (the snapshot's owner).
+    account: String,
     show_error: Rc<dyn Fn(AppError)>,
     pub state: StateFlow<HomeUiState>,
     /// What's typed in the search field.
@@ -86,25 +104,117 @@ pub struct HomeViewModel {
     load_job: RefCell<Option<Job>>,
     shelves_job: RefCell<Option<Job>>,
     shelves_loaded_at: Cell<i64>,
+    /// The library's first page as the server last gave it (the snapshot's songs).
+    first_page: RefCell<(Rc<Vec<Song>>, bool)>,
+    /// The random albums fetched for the next time Home opens.
+    next_random: RefCell<Option<Rc<Vec<Album>>>>,
+    save_job: RefCell<Option<Job>>,
+    /// Held until there's something real to show (only when there was no snapshot): a newly
+    /// opened window waits for it.
+    hold: RefCell<Option<Hold>>,
+    first_page_done: Cell<bool>,
+    shelves_done: Cell<bool>,
 }
 
 impl HomeViewModel {
-    pub fn new(repository: Rc<MusicRepository>, queue: Rc<PlaybackQueue>, show_error: Rc<dyn Fn(AppError)>) -> Rc<HomeViewModel> {
+    pub fn new(
+        repository: Rc<MusicRepository>,
+        queue: Rc<PlaybackQueue>,
+        images: Rc<Images>,
+        session: Rc<SessionStore>,
+        account: String,
+        show_error: Rc<dyn Fn(AppError)>,
+    ) -> Rc<HomeViewModel> {
+        // Offline, Home says so at once rather than showing what it had and then the error.
+        let offline = session.current_credentials().and_then(|c| network_problem(&c.host())).is_some();
+        let saved = if offline { None } else { snapshot::load(&account) };
+        let mut state = HomeUiState::default();
+        let mut rows = shelves();
+        let mut first_page = (Rc::new(Vec::new()), false);
+        if let Some(saved) = &saved {
+            let songs = Rc::new(saved.songs.clone());
+            first_page = (songs.clone(), saved.end_reached);
+            state.songs = songs;
+            state.loading = false;
+            state.end_reached = saved.end_reached;
+            state.library_size = saved.library_size;
+            for row in rows.iter_mut() {
+                if let Some(kept) = saved.shelves.iter().find(|k| k.kind == row.kind) {
+                    row.albums = Rc::new(kept.albums.clone());
+                }
+            }
+        }
         let vm = Rc::new(HomeViewModel {
             repository,
             queue,
+            images,
+            session,
+            account,
             show_error,
-            state: StateFlow::new(HomeUiState::default()),
+            state: StateFlow::new(state),
             search_text: TextFieldState::new(""),
-            shelves: StateFlow::new(Rc::new(shelves())),
+            shelves: StateFlow::new(Rc::new(rows)),
             load_job: RefCell::new(None),
             shelves_job: RefCell::new(None),
             shelves_loaded_at: Cell::new(0),
+            first_page: RefCell::new(first_page),
+            next_random: RefCell::new(None),
+            save_job: RefCell::new(None),
+            hold: RefCell::new(saved.is_none().then(Hold::new)),
+            first_page_done: Cell::new(false),
+            shelves_done: Cell::new(false),
         });
         vm.load(true, 0);
-        vm.load_shelves(shelves().iter().map(|s| s.kind).collect());
+        if saved.is_some() {
+            vm.load_shelves(vec![RECENT, FREQUENT, NEWEST], vec![RANDOM]);
+        } else {
+            vm.load_shelves(shelves().iter().map(|s| s.kind).collect(), Vec::new());
+        }
         vm.load_library_size();
         vm
+    }
+
+    /// Lets the window show once the first page and the rows have come (or failed).
+    fn check_ready(&self) {
+        if self.first_page_done.get() && self.shelves_done.get() {
+            self.hold.borrow_mut().take();
+        }
+    }
+
+    /// Saves the snapshot a moment after the last change (and only while still signed in as
+    /// its owner: signing out forgets it).
+    fn schedule_save(self: &Rc<Self>) {
+        if let Some(job) = self.save_job.borrow_mut().take() {
+            job.cancel();
+        }
+        let this = self.clone();
+        let job = rt::spawn(async move {
+            rt::sleep_ms(snapshot::SAVE_DELAY_MS).await;
+            let owner = this.session.current_credentials().map(|c| snapshot::account_of(&c.username, &c.server_url));
+            if owner.as_deref() != Some(this.account.as_str()) {
+                return;
+            }
+            let (songs, end_reached) = this.first_page.borrow().clone();
+            if songs.is_empty() {
+                return;
+            }
+            let next_random = this.next_random.borrow().clone();
+            let shelves = this
+                .shelves
+                .get()
+                .iter()
+                .map(|s| {
+                    let albums = match (&next_random, s.kind) {
+                        (Some(next), RANDOM) => next.clone(),
+                        _ => s.albums.clone(),
+                    };
+                    SavedShelf { kind: s.kind.to_string(), albums: (*albums).clone() }
+                })
+                .collect();
+            let library_size = this.state.with(|s| s.library_size);
+            snapshot::save(Rc::new(HomeSnapshot { account: this.account.clone(), shelves, songs: (*songs).clone(), end_reached, library_size }));
+        });
+        *self.save_job.borrow_mut() = Some(job);
     }
 
     fn update(&self, f: impl FnOnce(&mut HomeUiState)) {
@@ -126,7 +236,7 @@ impl HomeViewModel {
     pub fn refresh(self: &Rc<Self>) {
         self.update(|s| s.refreshing = true);
         self.load(true, 0);
-        self.load_shelves(shelves().iter().map(|s| s.kind).collect());
+        self.load_shelves(shelves().iter().map(|s| s.kind).collect(), Vec::new());
         self.load_library_size();
     }
 
@@ -139,6 +249,7 @@ impl HomeViewModel {
                 && size > 0
             {
                 this.update(|s| s.library_size = Some(size));
+                this.schedule_save();
             }
         });
     }
@@ -149,11 +260,12 @@ impl HomeViewModel {
         if rt::elapsed_ms() - self.shelves_loaded_at.get() < 30_000 {
             return;
         }
-        self.load_shelves(vec![RECENT, FREQUENT]);
+        self.load_shelves(vec![RECENT, FREQUENT], Vec::new());
     }
 
-    /// Fetches the rows of [kinds]; a row that fails keeps what it had (they're extras).
-    fn load_shelves(self: &Rc<Self>, kinds: Vec<&'static str>) {
+    /// Fetches the rows of [kinds] to show now, and of [next_time] for the next time Home opens;
+    /// a row that fails keeps what it had (they're extras).
+    fn load_shelves(self: &Rc<Self>, kinds: Vec<&'static str>, next_time: Vec<&'static str>) {
         if let Some(job) = self.shelves_job.borrow_mut().take() {
             job.cancel();
         }
@@ -163,6 +275,7 @@ impl HomeViewModel {
             let repository = this.repository.clone();
             let futures: Vec<Pin<Box<dyn Future<Output = (&'static str, Option<Vec<Album>>)>>>> = kinds
                 .iter()
+                .chain(next_time.iter())
                 .map(|&kind| {
                     let r = repository.clone();
                     Box::pin(async move { (kind, r.album_list(kind, SHELF_SIZE).await.ok()) }) as Pin<Box<dyn Future<Output = _>>>
@@ -174,12 +287,25 @@ impl HomeViewModel {
                 .shelves
                 .get()
                 .iter()
-                .map(|shelf| match fetched.iter().find(|(k, _)| *k == shelf.kind) {
+                .map(|shelf| match fetched.iter().find(|(k, _)| *k == shelf.kind && kinds.contains(k)) {
                     Some((_, Some(albums))) => AlbumShelf { albums: Rc::new(albums.clone()), ..shelf.clone() },
                     _ => shelf.clone(),
                 })
                 .collect();
             this.shelves.set(Rc::new(updated));
+            // Shown now: no row is waiting for next time. Fetched for next time: its covers go
+            // on the disk meanwhile, so they're there when it shows.
+            if kinds.contains(&RANDOM) {
+                this.next_random.borrow_mut().take();
+            }
+            if let Some((_, Some(albums))) = fetched.iter().find(|(k, _)| *k == RANDOM && next_time.contains(k)) {
+                let covers = albums.iter().filter_map(|a| a.cover_art_id.as_deref()).map(|id| urls::cover_art(id, cover_size::LARGE, None)).collect();
+                this.images.prefetch(covers);
+                *this.next_random.borrow_mut() = Some(Rc::new(albums.clone()));
+            }
+            this.shelves_done.set(true);
+            this.check_ready();
+            this.schedule_save();
         });
         *self.shelves_job.borrow_mut() = Some(job);
     }
@@ -257,6 +383,10 @@ impl HomeViewModel {
             match this.repository.songs(&query, offset, PAGE_SIZE).await {
                 Ok(page) => {
                     let end = (page.len() as i32) < PAGE_SIZE;
+                    if reset && query.trim().is_empty() {
+                        *this.first_page.borrow_mut() = (Rc::new(page.clone()), end);
+                        this.schedule_save();
+                    }
                     this.update(|s| {
                         // Navidrome can repeat a song across page edges; keep each song once.
                         let merged = if reset {
@@ -297,6 +427,10 @@ impl HomeViewModel {
                         });
                     }
                 }
+            }
+            if reset {
+                this.first_page_done.set(true);
+                this.check_ready();
             }
         });
         *self.load_job.borrow_mut() = Some(job);

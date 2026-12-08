@@ -9,6 +9,7 @@ pub mod main_screen;
 pub mod navigation;
 pub mod player;
 pub mod playlists;
+pub mod reveal;
 pub mod root;
 pub mod sidebar;
 pub mod theme;

@@ -1,11 +1,11 @@
 //! Cover art (Images.kt + Coil): fetched through the signed-in client, kept on disk in
 //! ~/.cache/zotify-desktop/images (≤ 150 MB, the raw server bytes), decoded on a worker straight
 //! to the size it's drawn at, and a few screens' worth kept in memory (≤ 16 MB) while the window
-//! is open. A cover that arrives (not already in memory) fades in over 220 ms, as Coil's
-//! crossfade did.
+//! is open. A cover that takes a moment to arrive fades in over 220 ms, as Coil's crossfade
+//! did; one that's there almost at once (from the disk) just shows.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -23,6 +23,8 @@ use zui::paint::Image;
 use zui::tree::ContentScale;
 use zui::ui::Ui;
 
+use crate::ui::reveal::Hold;
+
 /// Decoded covers kept for quick redraws.
 const MEMORY_BYTES: usize = 16 * 1024 * 1024;
 /// Raw covers kept on disk (Coil's limit in the Kotlin app).
@@ -33,6 +35,9 @@ const MAX_DOWNLOAD: u64 = 16 * 1024 * 1024;
 const RETRY_MS: i64 = 10_000;
 /// Coil's crossfade.
 const CROSSFADE_MS: i32 = 220;
+/// A cover ready this soon after it was asked for shows without the crossfade: it looks as if
+/// it was always there (a fade would only make a quick load look slow).
+const INSTANT_MS: i64 = 100;
 
 type Key = (String, u32, u32);
 
@@ -48,7 +53,8 @@ pub struct Images {
     memory: RefCell<HashMap<Key, Entry>>,
     memory_bytes: Cell<usize>,
     clock: Cell<u64>,
-    loading: RefCell<HashSet<Key>>,
+    /// Covers on their way; a newly opened window waits for those on screen before it shows.
+    loading: RefCell<HashMap<Key, Option<Hold>>>,
     failed: RefCell<HashMap<Key, i64>>,
     /// Bumped when the memory is let go (window closed): loads started before are dropped.
     generation: Cell<u64>,
@@ -62,7 +68,7 @@ impl Images {
             memory: RefCell::new(HashMap::new()),
             memory_bytes: Cell::new(0),
             clock: Cell::new(0),
-            loading: RefCell::new(HashSet::new()),
+            loading: RefCell::new(HashMap::new()),
             failed: RefCell::new(HashMap::new()),
             generation: Cell::new(0),
         })
@@ -80,9 +86,11 @@ impl Images {
     }
 
     /// Starts loading [url] at w×h (once; a failure waits a while before trying again).
-    pub fn load(self: &Rc<Self>, url: &str, w: u32, h: u32) {
+    /// [on_screen]: a newly opened window waits for it, if it's on the disk (a few ms away; one
+    /// the server must send fades in when it comes).
+    pub fn load(self: &Rc<Self>, url: &str, w: u32, h: u32, on_screen: bool) {
         let key: Key = (url.to_string(), w, h);
-        if self.loading.borrow().contains(&key) || self.memory.borrow().contains_key(&key) {
+        if self.loading.borrow().contains_key(&key) || self.memory.borrow().contains_key(&key) {
             return;
         }
         if let Some(at) = self.failed.borrow().get(&key)
@@ -90,19 +98,29 @@ impl Images {
         {
             return;
         }
-        self.loading.borrow_mut().insert(key.clone());
+        let on_disk = disk_file(&key.0).exists();
+        let hold = (on_screen && on_disk).then(Hold::new);
+        self.loading.borrow_mut().insert(key.clone(), hold);
         let credentials = (self.credentials)();
         let agent = self.agent.clone();
         let me = Rc::downgrade(self);
         let generation = self.generation.get();
         let url = key.0.clone();
         rt::spawn(async move {
-            let pixmap = rt::blocking(Priority::Covers, move || fetch_and_decode(&agent, credentials.as_ref(), &url, w, h)).await;
+            let priority = match (on_disk, on_screen) {
+                (true, true) => Priority::Covers,
+                (true, false) => Priority::CoversAhead,
+                (false, true) => Priority::Downloads,
+                (false, false) => Priority::DownloadsAhead,
+            };
+            let pixmap = rt::blocking(priority, move || fetch_and_decode(&agent, credentials.as_ref(), &url, w, h)).await;
             let Some(me) = me.upgrade() else { return };
-            me.loading.borrow_mut().remove(&key);
             if me.generation.get() != generation {
                 return;
             }
+            // Dropped after the cover is in memory, so the frame that shows it is the one the
+            // window waits for.
+            let _hold = me.loading.borrow_mut().remove(&key);
             match pixmap {
                 Some(pixmap) => {
                     me.failed.borrow_mut().remove(&key);
@@ -151,6 +169,20 @@ impl Images {
         .await
     }
 
+    /// Puts covers on the disk ahead of need (no decoding, nothing in memory), quietly, after
+    /// everything else: e.g. the albums Home will show next time.
+    pub fn prefetch(&self, urls: Vec<String>) {
+        let credentials = (self.credentials)();
+        let agent = self.agent.clone();
+        rt::run_in_background(Priority::Background, move || {
+            for url in urls {
+                if !disk_file(&url).exists() {
+                    let _ = fetch(&agent, credentials.as_ref(), &url);
+                }
+            }
+        });
+    }
+
     /// The window closed: decoded covers go (the disk cache stays).
     pub fn release(&self) {
         self.memory.borrow_mut().clear();
@@ -165,6 +197,11 @@ fn disk_dir() -> PathBuf {
     let dir = dirs::cache().join("images");
     let _ = fs::create_dir_all(&dir);
     dir
+}
+
+/// Whether the cover at [url] is on the disk (shows within a few ms).
+pub fn on_disk(url: &str) -> bool {
+    disk_file(url).exists()
 }
 
 /// The file a cover is kept in: named by its address, which carries no sign-in (the
@@ -268,6 +305,8 @@ fn trim_disk() {
 
 struct Shown {
     url: RefCell<String>,
+    /// When the cover now wanted was first asked for (ms).
+    asked_at: Cell<i64>,
     alpha: Rc<Anim>,
     job: RefCell<Option<rt::Job>>,
 }
@@ -276,7 +315,8 @@ struct Shown {
 /// until the picture is ready.
 #[track_caller]
 pub fn async_image(ui: &mut Ui, images: &Rc<Images>, url: Option<&str>, modifier: Modifier) {
-    let shown: Rc<Shown> = ui.remember(|| Shown { url: RefCell::new(String::new()), alpha: Rc::new(Anim::new(0.0)), job: RefCell::new(None) });
+    let shown: Rc<Shown> =
+        ui.remember(|| Shown { url: RefCell::new(String::new()), asked_at: Cell::new(0), alpha: Rc::new(Anim::new(0.0)), job: RefCell::new(None) });
     let url = url.map(str::to_string);
     let images = images.clone();
     // Never on the first pass's guess (the window's size): that would load the cover
@@ -303,14 +343,19 @@ pub fn async_image(ui: &mut Ui, images: &Rc<Images>, url: Option<&str>, modifier
             None => {
                 if new_url {
                     *shown.url.borrow_mut() = url.clone();
+                    shown.asked_at.set(rt::elapsed_ms());
                     shown.alpha.snap_to(0.0);
                 }
-                images.load(&url, w as u32, h as u32);
+                images.load(&url, w as u32, h as u32, !zui::building_offscreen());
             }
             Some(_) => {}
         }
         let Some(image) = image else { return };
-        // Arrived after being asked for: fade in.
+        // Arrived almost at once: just show it.
+        if shown.alpha.value() < 1.0 && !shown.alpha.is_running() && rt::elapsed_ms() - shown.asked_at.get() <= INSTANT_MS {
+            shown.alpha.snap_to(1.0);
+        }
+        // Arrived after a moment: fade in.
         if shown.alpha.value() < 1.0 && !shown.alpha.is_running() && shown.job.borrow().is_none() {
             let alpha = shown.alpha.clone();
             let s = Rc::downgrade(&shown);

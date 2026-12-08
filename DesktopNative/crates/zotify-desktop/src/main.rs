@@ -36,6 +36,15 @@ struct ZotifyShell {
 }
 
 impl Shell for ZotifyShell {
+    /// Signed in, the window opens with Home whole; the login has its own entrance.
+    fn hold_first_frame(&mut self) -> bool {
+        self.app.signed_in()
+    }
+
+    fn still_loading(&mut self) -> bool {
+        ui::reveal::waiting()
+    }
+
     fn build(&mut self, ui: &mut Ui) {
         let handle = self.handle.clone();
         ui::root::zotify_root(ui, &self.app, Rc::new(move || handle.send(HostEvent::Quit)));

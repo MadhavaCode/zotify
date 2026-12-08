@@ -3,7 +3,8 @@
 //!
 //! `zotify-desktop --tour FILE --shots DIR`. Commands, one per line (# starts a comment):
 //!   size W H [SCALE]   window size in dp (default 1280 820, scale 1)
-//!   start              wait (up to 20 s) until the app has something on screen
+//!   start              wait (up to 20 s) until the app has something on screen (signed in:
+//!                      until the window would show, as the real one waits for its content)
 //!   wait MS            let MS of time pass (frames drawn as needed)
 //!   shot NAME          save DIR/NAME.png
 //!   find TEXT          print every text (or tag) containing TEXT, with its bounds
@@ -48,6 +49,8 @@ struct Tour {
     frame_ms: (f64, f64),
     shots: PathBuf,
     quit: Rc<Cell<bool>>,
+    /// As the window: not shown yet, waiting for its content (since when).
+    revealing: Option<Instant>,
 }
 
 fn rss_bytes() -> u64 {
@@ -90,6 +93,19 @@ impl Tour {
                 // As the window does: a running animation asks for the next frame.
                 if zui::anim::any_running() {
                     self.dirty.set(true);
+                }
+                rt::run_ready();
+                if let Some(opened) = self.revealing {
+                    let whole = !ui::reveal::waiting() && !zui::anim::any_running() && !self.dirty.get() && !self.draw_dirty.get();
+                    let waited = opened.elapsed().as_millis();
+                    if whole || waited >= 1_000 {
+                        self.revealing = None;
+                        zui::anim::set_instant(false);
+                        self.engine.hold_paint = false;
+                        let (w, h) = self.px();
+                        self.engine.paint(w, h, self.scale);
+                        println!("window would show after {waited} ms{}", if whole { "" } else { " (still loading)" });
+                    }
                 }
             }
             if rss_bytes() > RSS_LIMIT_BYTES {
@@ -211,7 +227,7 @@ impl Tour {
             }
             "start" => {
                 let deadline = Instant::now() + Duration::from_secs(20);
-                while Instant::now() < deadline && self.engine.texts().is_empty() {
+                while Instant::now() < deadline && (self.engine.texts().is_empty() || self.revealing.is_some()) {
                     self.pump(100);
                 }
                 self.pump(500);
@@ -324,6 +340,11 @@ pub fn run(file: &Path, shots: &Path) -> i32 {
     let _ = std::fs::create_dir_all(shots);
     let app = App::new();
     crate::connect_playback(&app, None, None);
+    let revealing = app.signed_in().then(Instant::now);
+    let hold = revealing.is_some();
+    if hold {
+        zui::anim::set_instant(true);
+    }
     let mut tour = Tour {
         engine: Engine::new(ui::theme::colors::BLACK),
         app,
@@ -336,7 +357,9 @@ pub fn run(file: &Path, shots: &Path) -> i32 {
         frame_ms: (0.0, 0.0),
         shots: shots.to_path_buf(),
         quit: Rc::new(Cell::new(false)),
+        revealing,
     };
+    tour.engine.hold_paint = hold;
     let mut last_command = Instant::now();
     for (n, line) in script.lines().enumerate() {
         let line = line.trim();

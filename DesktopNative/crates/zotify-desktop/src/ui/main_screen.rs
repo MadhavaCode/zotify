@@ -26,6 +26,7 @@ use crate::ui::collection::view_model::CollectionViewModel;
 use crate::ui::components::rows::WideLists;
 use crate::ui::components::toast::{ToastMessage, toast};
 use crate::ui::home::screen::{HomeProps, home_screen};
+use crate::ui::home::snapshot;
 use crate::ui::home::view_model::HomeViewModel;
 use crate::ui::library::screen::{LibraryProps, library_screen};
 use crate::ui::library::view_model::LibraryViewModel;
@@ -157,6 +158,7 @@ impl MainViewModel {
     }
 
     pub fn sign_out(&self) {
+        snapshot::forget();
         self.app.queue.clear();
         self.app.favorites.clear();
         self.app.session.sign_out();
@@ -470,7 +472,11 @@ fn page(
     let actions = main.playlist_actions.clone();
     match &entry.route {
         Route::Home => {
-            let vm: Rc<HomeViewModel> = (*kept(ui, "vm", || HomeViewModel::new(app.repository.clone(), app.queue.clone(), show_error))).clone();
+            let vm: Rc<HomeViewModel> = (*kept(ui, "vm", || {
+                let account = snapshot::account_of(&credentials.username, &credentials.server_url);
+                HomeViewModel::new(app.repository.clone(), app.queue.clone(), app.images.clone(), app.session.clone(), account, show_error)
+            }))
+            .clone();
             let (a, o) = (actions.clone(), open.clone());
             home_screen(
                 ui,
