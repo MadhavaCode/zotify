@@ -93,7 +93,6 @@ pub fn sidebar(
                 let from = (center.y - reach).max(0.0);
                 d.rect_brush(&corner_glow(glow, corner_light, center, reach), Rect::new(0.0, from, w, h - from), Blend::SrcOver);
             }
-            d.rect(colors::HAIRLINE, Rect::new(w - scale, 0.0, scale, h));
         })
         // No logo or name: the window already says Zotify. Home sits level with the page title.
         .padding_top(24.0);

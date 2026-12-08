@@ -70,7 +70,6 @@ pub fn player_bar(ui: &mut Ui, images: &Rc<Images>, state: &PlayerState, liked: 
             let center = Point::new(CORNER_GLOW_X * scale, h / 2.0);
             let reach = CORNER_GLOW_REACH * scale;
             d.rect_brush(&corner_glow(glow, 1.0, center, reach), Rect::new(0.0, 0.0, w.min(center.x + reach), h), Blend::SrcOver);
-            d.rect(colors::HAIRLINE, Rect::new(0.0, 0.0, w, scale));
         })
         .padding_h(16.0);
     ui.row(m, Arrangement::Start, Align::CENTER, |ui| {
