@@ -284,11 +284,27 @@ bug list.
   last layout). Tour: 14 scrolls through four pages of albums, 0 empty frames, every frame a
   clean shift (was: three empty frames at each page load). Also older than the cached layers.
 - **Home is always Home**: leaving the Home tab lets its pages go (`Navigator::select`), so
-  Home from Library (or Esc from Library's root) shows the Home page. Library keeps its pages.
+  Home from Library (or Esc from Library's root) shows the Home page. (Next pass: Library too.)
 - **Wheel glide** 380 → 600 ms (same curve).
 - **Glow**: the bar's cover light is brighter (0.2 → 0.3 × vividness term, reach 340 dp) and
   the sidebar draws the same radial from the same centre (below its bottom edge), so one light
   wraps the bottom-left corner; it fades with the bar. A faint wash at the sidebar's top right
   carries the page's ambient glow across. Slides and tab switches cost the same per frame.
 - Tours: `scrollat X Y DY`.
+
+## 2026-12-08 (night): tabs fresh, the page's light over the sidebar
+
+- **Tabs always open on their own page, at the top**: leaving a tab lets its pages go
+  (`leave_tab`), and entering one drops its root's list positions (`enter_tab` →
+  `Entry::forget_scroll`: stored `LazyState`s only; view models, Library's pill and Home's
+  search stay).
+- **Page light** (`ui/components/page_light.rs`): Home, Library and collection pages publish
+  their ambient glow (colour, strength × scroll fade, height) from the page on top; the sidebar
+  draws the same radial from the same centre (out on the page: page width passed in) with the
+  same fade to black, so the glow flows across the sidebar with no edge. Over black, strength s
+  equals the strength-1 glow at alpha s, so each look is one `fills_image` (kept: 6, was 4) and
+  changes are only alpha: a new page cross-fades two images over 320 ms (eased out), a scroll
+  eases the strength. Measured: sidebar brightness eases monotonically on Home → Library →
+  playlist; no frames drawn while idle (3 × 2 s); slides 5.3 → 5.9 ms a frame, tab switches
+  4–5 ms (1920×1080, quick build).
 
