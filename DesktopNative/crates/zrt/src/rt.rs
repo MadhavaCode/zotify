@@ -558,31 +558,54 @@ pub async fn yield_now() {
 pub enum Priority {
     /// Something you're waiting to see.
     Visible = 0,
-    /// Pictures.
+    /// Pictures on screen (from the disk: a few ms each).
     Covers = 1,
     /// Everything else (sharing, saving).
     Background = 2,
+    /// Pictures just past what's on screen, read ahead of scrolling.
+    CoversAhead = 3,
+    /// Pictures the server must send (on screen, then read ahead).
+    Downloads = 4,
+    DownloadsAhead = 5,
 }
 
 type PoolJob = Box<dyn FnOnce() + Send>;
 
+/// Worker threads taking jobs from their queues, the first non-empty queue first.
 struct Pool {
-    queues: Mutex<[VecDeque<PoolJob>; 3]>,
+    queues: Mutex<[VecDeque<PoolJob>; 2]>,
     available: Condvar,
 }
 
-const POOL_THREADS: usize = 4;
+/// Network and disk work (requests wait on a slow server for a while).
+const IO_THREADS: usize = 4;
+/// Pictures have their own threads, so a slow request never keeps a cover waiting; and
+/// pictures the server must send have theirs, so they never keep one on the disk waiting.
+const COVER_THREADS: usize = 3;
+const DOWNLOAD_THREADS: usize = 4;
 
-fn pool() -> &'static Arc<Pool> {
-    static POOL: OnceLock<Arc<Pool>> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let pool = Arc::new(Pool { queues: Mutex::new([VecDeque::new(), VecDeque::new(), VecDeque::new()]), available: Condvar::new() });
-        for n in 0..POOL_THREADS {
-            let pool = pool.clone();
-            let _ = std::thread::Builder::new().name(format!("zotify-io-{n}")).stack_size(256 * 1024).spawn(move || worker(pool));
-        }
-        pool
-    })
+fn start_pool(name: &str, threads: usize) -> Arc<Pool> {
+    let pool = Arc::new(Pool { queues: Mutex::new([VecDeque::new(), VecDeque::new()]), available: Condvar::new() });
+    for n in 0..threads {
+        let pool = pool.clone();
+        let _ = std::thread::Builder::new().name(format!("{name}-{n}")).stack_size(256 * 1024).spawn(move || worker(pool));
+    }
+    pool
+}
+
+/// The pool and queue for [priority].
+fn pool_for(priority: Priority) -> (&'static Arc<Pool>, usize) {
+    static IO: OnceLock<Arc<Pool>> = OnceLock::new();
+    static COVERS: OnceLock<Arc<Pool>> = OnceLock::new();
+    static DOWNLOADS: OnceLock<Arc<Pool>> = OnceLock::new();
+    match priority {
+        Priority::Visible => (IO.get_or_init(|| start_pool("zotify-io", IO_THREADS)), 0),
+        Priority::Background => (IO.get_or_init(|| start_pool("zotify-io", IO_THREADS)), 1),
+        Priority::Covers => (COVERS.get_or_init(|| start_pool("zotify-covers", COVER_THREADS)), 0),
+        Priority::CoversAhead => (COVERS.get_or_init(|| start_pool("zotify-covers", COVER_THREADS)), 1),
+        Priority::Downloads => (DOWNLOADS.get_or_init(|| start_pool("zotify-fetch", DOWNLOAD_THREADS)), 0),
+        Priority::DownloadsAhead => (DOWNLOADS.get_or_init(|| start_pool("zotify-fetch", DOWNLOAD_THREADS)), 1),
+    }
 }
 
 fn worker(pool: Arc<Pool>) {
@@ -609,9 +632,9 @@ fn worker(pool: Arc<Pool>) {
 
 /// Runs [work] on a worker thread (any thread may call this).
 pub fn run_in_background(priority: Priority, work: impl FnOnce() + Send + 'static) {
-    let pool = pool();
+    let (pool, queue) = pool_for(priority);
     if let Ok(mut queues) = pool.queues.lock() {
-        queues[priority as usize].push_back(Box::new(work));
+        queues[queue].push_back(Box::new(work));
     }
     pool.available.notify_one();
 }
