@@ -1,13 +1,14 @@
-//! Mouse-wheel scrolling as Compose desktop does it on Linux (LinuxGnomeConfig): one notch moves
-//! 3 × √(viewport size) px along the axis (Shift swaps the axes), gliding linearly at 1 dp/ms
-//! (at most 100 ms) when it's 6 dp or more. And verticalScroll / horizontalScroll.
+//! Mouse-wheel scrolling: one notch moves 3 × √(viewport size) px along the axis (Shift swaps
+//! the axes), as Compose desktop does on Linux. A step of 6 dp or more glides there: quick to
+//! start, landing softly over [WHEEL_GLIDE_MS]; a notch arriving mid-glide carries on from where
+//! it is. Smaller steps (touchpads) move at once. And verticalScroll / horizontalScroll.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use zrt::rt::{self, Job};
 
-use crate::anim::{Anim, Easing, End, Spec};
+use crate::anim::{Anim, End, Spec};
 use crate::geom::{Constraints, INF};
 use crate::input::{PointerEvent, PointerKind};
 use crate::lazy::LazyState;
@@ -15,6 +16,15 @@ use crate::modifier::Modifier;
 
 /// AWT's lines per notch on Linux.
 const LINES_PER_NOTCH: f32 = 3.0;
+
+/// How long a wheel step glides (linear-out-slow-in: most of the way at once, then a soft
+/// landing).
+pub(crate) const WHEEL_GLIDE_MS: i32 = 380;
+
+/// The glide for a wheel step.
+pub(crate) fn wheel_glide() -> Spec {
+    Spec::tween(WHEEL_GLIDE_MS, 0, crate::anim::linear_out_slow_in())
+}
 
 /// The px a wheel event scrolls along each axis over an area of [size] (positive: towards the
 /// end).
@@ -92,11 +102,10 @@ impl ScrollState {
         };
         let target = self.glide_target.get() + delta;
         self.glide_target.set(target);
-        let duration = (((target - anim.value()).abs() / scale).round() as i32).clamp(1, 100);
         let this = Rc::downgrade(self);
         let a = anim.clone();
         let job = rt::spawn(async move {
-            let end = a.animate_to(target, Spec::tween(duration, 0, Easing::Linear)).await;
+            let end = a.animate_to(target, wheel_glide()).await;
             if let Some(state) = this.upgrade() {
                 state.apply_glide();
                 if end == End::Finished {

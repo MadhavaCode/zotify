@@ -171,9 +171,8 @@ impl LazyState {
         self.scroll_anim.borrow_mut().take();
     }
 
-    /// The mouse wheel (Compose Desktop on Linux, smooth scrolling): small steps apply at once,
-    /// bigger ones glide linearly for |delta| / (1 dp/ms), at most 100 ms; steps that arrive
-    /// meanwhile extend the glide.
+    /// The mouse wheel: small steps apply at once, bigger ones glide (scroll.rs); steps that
+    /// arrive meanwhile extend the glide.
     pub fn wheel(self: &Rc<Self>, delta: f32, scale: f32) {
         if delta.abs() < 6.0 * scale && self.scroll_anim.borrow().is_none() {
             self.scroll_by(delta);
@@ -193,13 +192,10 @@ impl LazyState {
         };
         let target = self.scroll_target.get() + delta;
         self.scroll_target.set(target);
-        let remaining = target - anim.value();
-        let duration = ((remaining.abs() / scale).round() as i32).clamp(1, 100);
         let this = Rc::downgrade(self);
         let a = anim.clone();
         let job = zrt::rt::spawn(async move {
-            let spec = Spec::tween(duration, 0, crate::anim::Easing::Linear);
-            let end = a.animate_to(target, spec).await;
+            let end = a.animate_to(target, crate::scroll::wheel_glide()).await;
             if let Some(state) = this.upgrade()
                 && end == End::Finished
             {
@@ -257,6 +253,24 @@ impl LazyState {
 }
 
 impl LazyState {
+    /// Stops a glide or fling where it is (a drag taking hold).
+    pub fn stop_scroll(&self) {
+        self.cancel_scroll_animation();
+    }
+
+    /// Lets go of a drag moving at [velocity] px/s (towards the end): the list carries on and
+    /// slows to a stop, starting at the finger's speed.
+    pub fn fling(self: &Rc<Self>, velocity: f32) {
+        const GLIDE_MS: i32 = 700;
+        // linear-out-slow-in starts at 5× its average speed: the distance that matches.
+        let velocity = velocity.clamp(-8000.0, 8000.0);
+        let distance = velocity * GLIDE_MS as f32 / 1000.0 / 5.0;
+        if distance.abs() < 1.0 {
+            return;
+        }
+        self.animate_scroll_by(distance, Spec::tween(GLIDE_MS, 0, crate::anim::linear_out_slow_in()));
+    }
+
     /// animateScrollBy(delta, spec).
     pub fn animate_scroll_by(self: &Rc<Self>, delta: f32, spec: Spec) {
         let this = self.clone();
