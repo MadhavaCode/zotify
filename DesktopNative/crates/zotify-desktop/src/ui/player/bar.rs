@@ -42,25 +42,34 @@ pub struct BarActions {
     pub open_song: Rc<dyn Fn()>,
 }
 
+/// The cover's light: its centre (from the bar's left edge; the cover's middle) and reach.
+pub const CORNER_GLOW_X: f32 = 16.0 + 28.0;
+pub const CORNER_GLOW_REACH: f32 = 340.0;
+
+/// The light the bar's cover gives off, round [center]. The bar and the sidebar above it both
+/// draw it with the same centre, so it wraps the window's bottom-left corner as one light.
+pub fn corner_glow(glow: Color, amount: f32, center: Point, reach: f32) -> Brush {
+    let strength = 0.3 * (0.45 + 0.55 * vividness(glow)) * amount;
+    Brush::radial(vec![glow.with_alpha(strength), glow.with_alpha(strength * 0.32), Color::TRANSPARENT], Some(center), reach)
+}
+
 #[track_caller]
 pub fn player_bar(ui: &mut Ui, images: &Rc<Images>, state: &PlayerState, liked: bool, panel_open: bool, actions: &BarActions, modifier: Modifier) {
     let Some(song) = state.now_playing.clone() else {
         return;
     };
     let scale = ui.scale();
-    // The cover's light spills softly across the bar's left side.
+    // The cover's light spills softly across the bar's left side (and on up the sidebar).
     let glow = accent(ui);
-    let glow_strength = 0.2 * (0.45 + 0.55 * vividness(glow));
     let m = modifier
         .fill_max_width()
         .height(BAR_HEIGHT)
         .background(colors::BLACK)
         .draw_behind(move |d| {
             let (w, h) = d.size;
-            let center = Point::new((16.0 + 28.0) * scale, h / 2.0);
-            let reach = 320.0 * scale;
-            let brush = Brush::radial(vec![glow.with_alpha(glow_strength), glow.with_alpha(glow_strength * 0.3), Color::TRANSPARENT], Some(center), reach);
-            d.rect_brush(&brush, Rect::new(0.0, 0.0, w.min(center.x + reach), h), Blend::SrcOver);
+            let center = Point::new(CORNER_GLOW_X * scale, h / 2.0);
+            let reach = CORNER_GLOW_REACH * scale;
+            d.rect_brush(&corner_glow(glow, 1.0, center, reach), Rect::new(0.0, 0.0, w.min(center.x + reach), h), Blend::SrcOver);
             d.rect(colors::HAIRLINE, Rect::new(0.0, 0.0, w, scale));
         })
         .padding_h(16.0);

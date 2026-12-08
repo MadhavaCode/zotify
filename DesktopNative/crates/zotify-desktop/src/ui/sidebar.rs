@@ -13,16 +13,17 @@ use zui::color::lerp;
 use zui::geom::{Point, Rect};
 use zui::lazy::LazyState;
 use zui::modifier::{Align, Arrangement, Modifier, PaddingValues};
-use zui::paint::{Brush, Shape};
+use zui::paint::{Blend, Brush, Shape};
 use zui::ui::{LazyConfig, Ui};
 
 use crate::assets::Icon;
-use crate::ui::components::accent::accent;
+use crate::ui::components::accent::{accent, vividness};
 use crate::ui::components::buttons::{IconButton, icon_circle_button};
 use crate::ui::components::cover_art::{CoverOptions, cover_art};
 use crate::ui::components::pressable::pressable;
 use crate::ui::images::Images;
 use crate::ui::navigation::{Route, Tab};
+use crate::ui::player::bar::{BAR_HEIGHT, CORNER_GLOW_REACH, CORNER_GLOW_X, corner_glow};
 use crate::ui::theme::{colors, motion, typography};
 
 pub const SIDEBAR_WIDTH: f32 = 248.0;
@@ -54,14 +55,27 @@ pub fn sidebar(
     playing_list: Option<&str>,
     actions: &SidebarActions,
     list: &Rc<LazyState>,
+    corner_light: f32,
 ) {
     let scale = ui.scale();
+    let glow = accent(ui);
     let m = Modifier::new()
         .fill_max_height()
         .width(if compact { RAIL_WIDTH } else { SIDEBAR_WIDTH })
         .background(colors::BLACK)
         .draw_behind(move |d| {
             let (w, h) = d.size;
+            // The page's light reaches over the top a little (it starts at the page's edge).
+            let top_reach = 320.0 * scale;
+            let top = Brush::radial(vec![glow.with_alpha(0.11 * (0.5 + 0.5 * vividness(glow))), Color::TRANSPARENT], Some(Point::new(w, 0.0)), top_reach);
+            d.rect_brush(&top, Rect::new(0.0, 0.0, w, h.min(top_reach)), Blend::SrcOver);
+            // The player bar's cover light, carried on up from below: one light round the corner.
+            if corner_light > 0.0 {
+                let center = Point::new(CORNER_GLOW_X * scale, h + BAR_HEIGHT * scale / 2.0);
+                let reach = CORNER_GLOW_REACH * scale;
+                let from = (center.y - reach).max(0.0);
+                d.rect_brush(&corner_glow(glow, corner_light, center, reach), Rect::new(0.0, from, w, h - from), Blend::SrcOver);
+            }
             d.rect(colors::HAIRLINE, Rect::new(w - scale, 0.0, scale, h));
         })
         // No logo or name: the window already says Zotify. Home sits level with the page title.

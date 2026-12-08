@@ -293,7 +293,9 @@ pub fn main_screen(ui: &mut Ui, app: &Rc<App>, credentials: &Credentials, on_qui
                     };
                     let actions = sidebar_actions(&vm);
                     let list: Rc<LazyState> = (*ui.remember(|| Rc::new(LazyState::new(0, 0)))).clone();
-                    sidebar(ui, &app.images, compact_sidebar, &place, &vm.playlists.get(), playing_list.as_deref(), &actions, &list);
+                    // The bar's corner light comes and goes with the bar.
+                    let corner_light = ui.animate_float(if playing { 1.0 } else { 0.0 }, if playing { motion::fade_in(420, 0) } else { motion::fade_out(260) });
+                    sidebar(ui, &app.images, compact_sidebar, &place, &vm.playlists.get(), playing_list.as_deref(), &actions, &list, corner_light);
                     ui.boxed(Modifier::new().weight(1.0).fill_max_height(), Align::TOP_START, |ui| {
                         pages(ui, app, credentials, &vm, &player, &source, shuffle_starting, liked_ids.len() as i32, on_quit.clone());
                         // Narrow window: Now playing slides in over the page from the right.
