@@ -69,20 +69,34 @@ pub fn sidebar(
             let (w, h) = d.size;
             // The page's own glow carries on over the top: the same light from the same centre
             // (out on the page), fading down the same way, so there's no edge between them.
-            for (light, alpha) in page_light::current() {
-                if alpha <= 0.002 {
+            // Each light is drawn over black (opaque, as the pages are), so while one page turns
+            // into another the lights mix exactly as the pages do: straight from one colour to
+            // the other, never darker in between.
+            let lights = page_light::current();
+            let reach = lights.iter().filter_map(|(l, _)| l.map(|l| (l.height * scale).min(h))).fold(0.0f32, f32::max);
+            for (light, alpha) in lights {
+                if alpha <= 0.002 || reach <= 0.0 {
                     continue;
                 }
-                let (pw, gh) = (page_width * scale, (light.height * scale).min(h));
-                let c = light.color.with_alpha(1.0);
-                let area = Rect::new(0.0, 0.0, w, gh);
-                // At strength 1 (drawn at the page's strength): one image per look.
+                let area = Rect::new(0.0, 0.0, w, reach);
+                let Some(light) = light else {
+                    d.rect_brush(&Brush::Solid(colors::BLACK.with_alpha(alpha.min(1.0))), area, Blend::SrcOver);
+                    continue;
+                };
+                let (pw, gh) = (page_width * scale, light.height * scale);
+                let c = light.color;
+                // At the page's strength, over black: one image per look.
                 let fills = [
-                    Brush::radial(vec![c, c.with_alpha(0.3), Color::TRANSPARENT], Some(Point::new(w + pw * 0.12, light.height * scale * 0.02)), pw * 1.15),
-                    Brush::vertical(vec![Color::TRANSPARENT, colors::BLACK], light.height * scale * 0.55, light.height * scale),
+                    Brush::Solid(colors::BLACK),
+                    Brush::radial(
+                        vec![c.with_alpha(light.strength), c.with_alpha(light.strength * 0.3), Color::TRANSPARENT],
+                        Some(Point::new(w + pw * 0.12, gh * 0.02)),
+                        pw * 1.15,
+                    ),
+                    Brush::vertical(vec![Color::TRANSPARENT, colors::BLACK], gh * 0.55, gh),
                 ]
-                .map(|b| (area, b.resolve(w, gh)));
-                if let Some(image) = zui::paint::fills_image(w, gh, &fills) {
+                .map(|b| (area, b.resolve(w, reach)));
+                if let Some(image) = zui::paint::fills_image(w, reach, &fills) {
                     d.image(image, area, 0.0, alpha.min(1.0));
                 }
             }

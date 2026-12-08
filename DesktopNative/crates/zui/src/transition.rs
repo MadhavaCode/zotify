@@ -141,6 +141,9 @@ pub struct Visibility {
     generation: Cell<u64>,
     running: Cell<u32>,
     origin: Cell<(f32, f32)>,
+    /// AnimatedContent's cross-fade: how much of this content covers what's drawn under it
+    /// (times [alpha]). 1 outside cross-fades.
+    mix: Anim,
 }
 
 impl Visibility {
@@ -163,6 +166,7 @@ impl Visibility {
             generation: Cell::new(0),
             running: Cell::new(0),
             origin: Cell::new((0.5, 0.5)),
+            mix: Anim::new(1.0),
         })
     }
 
@@ -177,7 +181,23 @@ impl Visibility {
 
     /// MutableTransitionState.isIdle.
     pub fn is_idle(&self) -> bool {
-        self.running.get() == 0 && !self.pending.get()
+        self.running.get() == 0 && !self.pending.get() && !self.mix.is_running()
+    }
+
+    /// How opaque the content is drawn now (its fade times its cross-fade share), 0..1.
+    pub fn shown_alpha(&self) -> f32 {
+        (self.alpha.value() * self.mix.value()).clamp(0.0, 1.0)
+    }
+
+    /// How much of what's under it this content hides now, 0..1, leaving its fade out: its
+    /// cross-fade share times how far it has slid in (a page half-way across covers half).
+    fn cover(&self) -> f32 {
+        let (x, y) = self.slide.value();
+        let slid = match self.full.get() {
+            Some((w, h)) => (x.abs() / w.max(1) as f32).max(y.abs() / h.max(1) as f32),
+            None => 0.0,
+        };
+        (self.mix.value() * (1.0 - slid)).clamp(0.0, 1.0)
     }
 
     /// MutableTransitionState.currentState: true once fully in (or still leaving).
@@ -332,7 +352,7 @@ impl Visibility {
     fn layer(self: &Rc<Self>) -> Modifier {
         let me = self.clone();
         Modifier::new().graphics_layer(move |l, _| {
-            l.alpha = me.alpha.value().clamp(0.0, 1.0);
+            l.alpha = me.shown_alpha();
             let s = me.scale.value();
             l.scale_x = s;
             l.scale_y = s;
@@ -431,12 +451,23 @@ pub struct ContentTransform {
     pub exit: Change,
     pub z: f32,
     pub size: Option<SizeTransform>,
+    /// A true cross-fade over this spec (see [ContentTransform::cross_fade]).
+    pub cross_fade: Option<Spec>,
 }
 
 impl ContentTransform {
     /// enter togetherWith exit (with the default SizeTransform).
     pub fn new(enter: Change, exit: Change) -> ContentTransform {
-        ContentTransform { enter, exit, z: 0.0, size: Some(SizeTransform::default()) }
+        ContentTransform { enter, exit, z: 0.0, size: Some(SizeTransform::default()), cross_fade: None }
+    }
+
+    /// A true cross-fade for opaque content (each covers the whole area, e.g. a page on its
+    /// background): the new content fades in over the old, which stays whole underneath until
+    /// it's covered, so every frame is the old and the new mixed (old × (1 − a) + new × a),
+    /// never darker in between as with a fade out and a fade in. Turned round mid-way, what's
+    /// over the new target fades away the same way, from where it is.
+    pub fn cross_fade(spec: Spec) -> ContentTransform {
+        ContentTransform { enter: Change::none(), exit: Change::none(), z: 0.0, size: None, cross_fade: Some(spec) }
     }
     /// `using SizeTransform(...)`.
     pub fn using(mut self, size: Option<SizeTransform>) -> ContentTransform {
@@ -449,11 +480,74 @@ impl ContentTransform {
     }
 }
 
+/// One of an AnimatedContent's contents, as the content itself can see it (provided to it as a
+/// local while it's built): where it's drawn among the others and, read while drawing, how much
+/// of the ones under it it covers. For things that carry on what the content shows elsewhere
+/// (the page's glow over the sidebar) and must change exactly as it does.
+pub struct ContentLayer {
+    /// Its place in the drawing order (lower first), as of the last build.
+    pub rank: (f32, usize),
+    vis: Rc<Visibility>,
+}
+
+impl ContentLayer {
+    /// How much of what's under it it hides now (cross-fade share times how far it has slid
+    /// in; its fade out isn't counted).
+    pub fn cover(&self) -> f32 {
+        self.vis.cover()
+    }
+
+    /// Whether it's still changing (a frame later may differ).
+    pub fn is_moving(&self) -> bool {
+        self.vis.mix.is_running() || self.vis.slide.is_running()
+    }
+}
+
 struct Entry<S> {
     key: u64,
     state: RefCell<S>,
     vis: Rc<Visibility>,
     z: Cell<f32>,
+}
+
+/// Sets each content's share of a cross-fade when [key] becomes the target ([fresh]: it was
+/// just added, on top). With [spec]: the target fades in to 1 where it is in the drawing
+/// order, what's drawn over it fades out to 0, and what's under it stays as it is (covered
+/// once the target is whole). All with the same spec, so the mix always adds up to the whole.
+/// Without (a slide or any other change): the target is drawn whole (eased there if it was
+/// still part of a cross-fade).
+fn cross_fade_shares<S>(entries: &[Rc<Entry<S>>], key: u64, fresh: bool, spec: Option<Spec>) {
+    let Some(spec) = spec else {
+        // (A fresh one is whole already.)
+        if let Some(e) = entries.iter().find(|e| e.key == key)
+            && (e.vis.mix.value() < 1.0 || e.vis.mix.is_running())
+        {
+            track(e.vis.mix.animate_to(1.0, default_spring()));
+        }
+        return;
+    };
+    // The order they're drawn in: by zIndex, then the newest last (as the recorder sorts).
+    let mut order: Vec<&Rc<Entry<S>>> = entries.iter().collect();
+    order.sort_by(|a, b| a.z.get().total_cmp(&b.z.get()));
+    let Some(at) = order.iter().position(|e| e.key == key) else { return };
+    for (i, e) in order.iter().enumerate() {
+        if i == at {
+            if fresh {
+                e.vis.mix.snap_to(0.0);
+            }
+            track(e.vis.mix.animate_to(1.0, spec));
+        } else if i > at {
+            track(e.vis.mix.animate_to(0.0, spec));
+        }
+    }
+}
+
+/// Asks for a frame once [end] lands, so a finished cross-fade lets the old content go.
+fn track(end: AnimEnd) {
+    rt::spawn(async move {
+        end.await;
+        crate::request_frame();
+    });
 }
 
 /// One AnimatedContent's state.
@@ -516,6 +610,7 @@ impl Ui<'_> {
                 let t = spec(&previous, &target);
                 state.target.set(Some(key));
                 let existing = state.entries.borrow().iter().find(|e| e.key == key).cloned();
+                let fresh = existing.is_none();
                 let entry = match existing {
                     Some(e) => {
                         *e.state.borrow_mut() = target.clone();
@@ -529,6 +624,7 @@ impl Ui<'_> {
                     }
                 };
                 entry.z.set(t.z);
+                cross_fade_shares(&state.entries.borrow(), key, fresh, t.cross_fade);
                 entry.vis.hold.set(true);
                 entry.vis.set(true, &t.enter, &Change::none());
                 for e in state.entries.borrow().iter() {
@@ -617,17 +713,122 @@ impl Ui<'_> {
             },
             |ui| {
                 // Higher zIndex is drawn later (the recorder sorts); equal: the newest last.
-                for entry in &entries {
+                for (index, entry) in entries.iter().enumerate() {
                     let e = entry.clone();
                     let z = e.z.get();
                     ui.key(&e.key, |ui| {
                         let current = e.state.borrow().clone();
                         let vis = e.vis.clone();
                         let m = Modifier::new().z_index(z);
-                        ui.visibility_node(&vis, m, |ui| content(ui, &current));
+                        let layer = Rc::new(ContentLayer { rank: (z, index), vis: vis.clone() });
+                        ui.visibility_node(&vis, m, |ui| ui.provide(layer, |ui| content(ui, &current)));
                     });
                 }
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use super::ContentTransform;
+    use crate::Color;
+    use crate::anim::{Easing, Spec};
+    use crate::engine::Engine;
+    use crate::modifier::{Align, Modifier};
+
+    const COLORS: [Color; 3] = [Color::argb(0xFFFF0000), Color::argb(0xFF00FF00), Color::argb(0xFF0000FF)];
+
+    /// Pages 0, 1, 2 (red, green, blue: opaque, kept as images like the app's pages), shown by
+    /// [showing] with a 160 ms linear cross-fade; returns the colour drawn each frame and the
+    /// pages built in the last one.
+    struct Pages {
+        engine: Engine,
+        showing: Rc<Cell<u64>>,
+        built: Rc<RefCell<Vec<u64>>>,
+        ns: i64,
+    }
+
+    impl Pages {
+        fn new() -> Pages {
+            zrt::rt::init(|| {});
+            Pages { engine: Engine::new(Color::BLACK), showing: Rc::new(Cell::new(0)), built: Rc::new(RefCell::new(Vec::new())), ns: 0 }
+        }
+
+        fn frame(&mut self) -> (u8, u8, u8) {
+            let (showing, built) = (self.showing.clone(), self.built.clone());
+            built.borrow_mut().clear();
+            let mut build = move |ui: &mut crate::ui::Ui| {
+                let b = built.clone();
+                ui.animated_content(
+                    showing.get(),
+                    showing.get(),
+                    |_, _| ContentTransform::cross_fade(Spec::tween(160, 0, Easing::Linear)),
+                    Align::TOP_START,
+                    Modifier::new().fill_max_size(),
+                    move |ui, page: &u64| {
+                        b.borrow_mut().push(*page);
+                        ui.leaf(Modifier::new().fill_max_size().cached_layer(true).background(COLORS[*page as usize]));
+                    },
+                );
+            };
+            self.engine.frame(100, 100, 1.0, self.ns, true, &mut build);
+            zrt::rt::run_ready();
+            self.ns += 16_000_000;
+            let p = self.engine.renderer.frame().expect("drawn").pixel(50, 50).expect("inside");
+            (p.red(), p.green(), p.blue())
+        }
+
+        /// Frames until the cross-fade is over; every one must be a whole mix (never darker).
+        fn run(&mut self, frames: usize, seen: &mut Vec<(u8, u8, u8)>) {
+            for _ in 0..frames {
+                let c = self.frame();
+                let sum = c.0 as i32 + c.1 as i32 + c.2 as i32;
+                assert!((sum - 255).abs() <= 3, "a frame darker (or lighter) than either page: {c:?}");
+                if let Some(last) = seen.last() {
+                    let step = (c.0 as i32 - last.0 as i32).abs().max((c.1 as i32 - last.1 as i32).abs()).max((c.2 as i32 - last.2 as i32).abs());
+                    assert!(step <= 40, "a jump from {last:?} to {c:?}");
+                }
+                seen.push(c);
+            }
+        }
+    }
+
+    #[test]
+    fn a_cross_fade_mixes_the_pages_and_never_dims() {
+        let mut pages = Pages::new();
+        let mut seen = Vec::new();
+        pages.run(2, &mut seen);
+        assert_eq!(seen[1], (255, 0, 0));
+        pages.showing.set(1);
+        pages.run(14, &mut seen);
+        assert!(seen.iter().any(|c| c.0 > 60 && c.1 > 60), "frames in between are a mix: {seen:?}");
+        assert_eq!(*seen.last().unwrap(), (0, 255, 0));
+        assert_eq!(*pages.built.borrow(), vec![1], "the old page has gone");
+    }
+
+    #[test]
+    fn turned_round_mid_way_it_fades_back_from_where_it_is() {
+        let mut pages = Pages::new();
+        let mut seen = Vec::new();
+        pages.run(2, &mut seen);
+        pages.showing.set(1);
+        pages.run(5, &mut seen);
+        let mid = *seen.last().unwrap();
+        assert!(mid.1 > 60 && mid.0 > 60, "half way: {mid:?}");
+        pages.showing.set(0);
+        pages.run(14, &mut seen);
+        assert_eq!(*seen.last().unwrap(), (255, 0, 0));
+        assert_eq!(*pages.built.borrow(), vec![0]);
+        // A third page while two are mixed: it comes in over the mix.
+        pages.showing.set(1);
+        pages.run(4, &mut seen);
+        pages.showing.set(2);
+        pages.run(14, &mut seen);
+        assert_eq!(*seen.last().unwrap(), (0, 0, 255));
+        assert_eq!(*pages.built.borrow(), vec![2]);
     }
 }

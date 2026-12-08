@@ -11,7 +11,7 @@ use zotify_core::playback::source::QueueSource;
 use zotify_core::playback::state::PlayerState;
 use zrt::flow::{StateFlow, Subscription};
 use zrt::rt;
-use zui::anim::{Easing, Spec};
+use zui::anim::Spec;
 use zui::input::{Key, KeyEvent};
 use zui::lazy::LazyState;
 use zui::modifier::{Align, Arrangement, Modifier};
@@ -238,7 +238,10 @@ pub fn main_screen(ui: &mut Ui, app: &Rc<App>, credentials: &Credentials, on_qui
     let v = vm.clone();
     ui.disposable_effect(&(), move || {
         SHORTCUTS.with(|s| *s.borrow_mut() = Some(Rc::downgrade(&v)));
-        Box::new(|| SHORTCUTS.with(|s| *s.borrow_mut() = None))
+        Box::new(|| {
+            SHORTCUTS.with(|s| *s.borrow_mut() = None);
+            page_light::clear();
+        })
     });
     let player = app.queue.state.get();
     let source = app.queue.source.get();
@@ -392,12 +395,12 @@ fn pages(
     on_quit: Rc<dyn Fn()>,
 ) {
     let current = main.navigator.current();
-    page_light::set_showing(current.id);
     let last_move = Rc::new(Cell::new(main.navigator.last_move()));
     let scale = ui.scale();
     ui.box_with_constraints(Modifier::new().fill_max_size(), Align::TOP_START, |ui, c| {
         let wide = c.max_w as f32 / scale >= WIDE_LISTS_FROM;
         ui.provide(Rc::new(WideLists(wide)), |ui| {
+            page_light::clear();
             let lm = last_move.clone();
             let key = current.id;
             ui.animated_content(
@@ -406,10 +409,8 @@ fn pages(
                 move |_, _| {
                     let travel = motion::page().with_threshold(1.0);
                     match lm.get() {
-                        Move::Tab => ContentTransform::new(
-                            Change::none().fade(motion::fade_in(220, 90)).scale(motion::fade_in(300, 90), 0.97),
-                            Change::none().fade(Spec::tween(90, 0, Easing::Linear)),
-                        ),
+                        // Tabs: the new page cross-fades in over the old (no dark gap between).
+                        Move::Tab => ContentTransform::cross_fade(motion::cross_fade()),
                         Move::Forward => ContentTransform::new(
                             Change::none().slide_h(travel, |w| w),
                             Change::none().slide_h(travel, |w| -w / 4).fade_to(Spec::tween(220, 0, motion::fast_out_linear_in()), 0.25),
@@ -424,6 +425,8 @@ fn pages(
                 Align::TOP_START,
                 Modifier::new().fill_max_size(),
                 |ui, shown: &Rc<Entry>| {
+                    // On screen: the sidebar carries its light on, mixed as the pages are.
+                    page_light::present(ui, shown.id);
                     // Once a page has left for good (closed), let its data and scroll position go.
                     let (m, s) = (main.clone(), shown.clone());
                     ui.disposable_effect(&shown.id, move || {

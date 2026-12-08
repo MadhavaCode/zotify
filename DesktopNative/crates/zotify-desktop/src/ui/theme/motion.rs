@@ -78,3 +78,10 @@ pub fn fade_out(duration_ms: i32) -> Spec {
 pub fn fade_out_default() -> Spec {
     fade_out(150)
 }
+
+/// One page turning into another where it stands (switching tabs): a true cross-fade, the new
+/// page over the old, so the colours blend straight across, never through black. Past the
+/// half-way mix quickly (two pages showing at once is the busy part), then a soft landing.
+pub fn cross_fade() -> Spec {
+    Spec::tween(280, 0, linear_out_slow_in())
+}
