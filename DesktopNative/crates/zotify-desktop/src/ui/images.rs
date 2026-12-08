@@ -313,8 +313,11 @@ struct Shown {
 
 /// AsyncImage(model = url, contentScale = Crop) filling [modifier]'s size; nothing is drawn
 /// until the picture is ready.
+/// [ahead]: pictures that may replace it, decoded at the same size after it, quietly, so they
+/// show at once when they do.
 #[track_caller]
-pub fn async_image(ui: &mut Ui, images: &Rc<Images>, url: Option<&str>, modifier: Modifier) {
+pub fn async_image(ui: &mut Ui, images: &Rc<Images>, url: Option<&str>, ahead: &[String], modifier: Modifier) {
+    let ahead = ahead.to_vec();
     let shown: Rc<Shown> =
         ui.remember(|| Shown { url: RefCell::new(String::new()), asked_at: Cell::new(0), alpha: Rc::new(Anim::new(0.0)), job: RefCell::new(None) });
     let url = url.map(str::to_string);
@@ -349,6 +352,11 @@ pub fn async_image(ui: &mut Ui, images: &Rc<Images>, url: Option<&str>, modifier
                 images.load(&url, w as u32, h as u32, !zui::building_offscreen());
             }
             Some(_) => {}
+        }
+        if image.is_some() {
+            for next in &ahead {
+                images.load(next, w as u32, h as u32, false);
+            }
         }
         let Some(image) = image else { return };
         // Arrived almost at once: just show it.

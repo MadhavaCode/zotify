@@ -22,11 +22,22 @@ pub struct CoverOptions {
     pub version: Option<String>,
     /// The picture's scale inside its frame (read while drawing): a tile's hover.
     pub zoom: Option<Rc<Anim>>,
+    /// Covers that may come next in this same frame (the next and previous songs), decoded
+    /// ahead at its size so a song change shows them at once.
+    pub ahead: Vec<String>,
 }
 
 impl CoverOptions {
     pub fn new(size: f32) -> CoverOptions {
-        CoverOptions { size: Some(size), corner: 8.0, pixel_size: cover_size::SMALL, placeholder: Icon::MusicNote, version: None, zoom: None }
+        CoverOptions {
+            size: Some(size),
+            corner: 8.0,
+            pixel_size: cover_size::SMALL,
+            placeholder: Icon::MusicNote,
+            version: None,
+            zoom: None,
+            ahead: Vec::new(),
+        }
     }
     pub fn by_modifier() -> CoverOptions {
         CoverOptions { size: None, ..CoverOptions::new(0.0) }
@@ -49,6 +60,10 @@ impl CoverOptions {
     }
     pub fn zoom(mut self, zoom: Rc<Anim>) -> Self {
         self.zoom = Some(zoom);
+        self
+    }
+    pub fn ahead(mut self, cover_art_ids: impl IntoIterator<Item = String>) -> Self {
+        self.ahead = cover_art_ids.into_iter().collect();
         self
     }
 }
@@ -77,7 +92,8 @@ pub fn cover_art(ui: &mut Ui, images: &Rc<Images>, cover_art_id: Option<&str>, o
                 }
                 None => Modifier::new().fill_max_size(),
             };
-            async_image(ui, &images, Some(&url), m);
+            let ahead: Vec<String> = options.ahead.iter().map(|id| urls::cover_art(id, options.pixel_size, None)).collect();
+            async_image(ui, &images, Some(&url), &ahead, m);
         }
         ui.leaf(Modifier::new().fill_max_size().border(0.5, colors::HAIRLINE, shape));
     });

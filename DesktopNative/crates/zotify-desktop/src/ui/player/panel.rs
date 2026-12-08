@@ -60,6 +60,7 @@ pub fn now_playing_panel(
         ui.column(Modifier::new().fill_max_size().padding_top(PANEL_PADDING), Arrangement::Start, Align::TOP_START, |ui| {
             let images2 = images.clone();
             let like = on_toggle_like.clone();
+            let ahead: Vec<String> = [state.next_cover_art_id.clone(), state.previous_cover_art_id.clone()].into_iter().flatten().collect();
             ui.animated_content(
                 song.clone(),
                 hash_key(&song.song_id),
@@ -73,7 +74,7 @@ pub fn now_playing_panel(
                             ui,
                             &images2,
                             shown.cover_art_id.as_deref(),
-                            CoverOptions::by_modifier().corner(14.0).pixels(cover_size::LARGE),
+                            CoverOptions::by_modifier().corner(14.0).pixels(cover_size::LARGE).ahead(ahead.clone()),
                             Modifier::new().fill_max_width().aspect_ratio(1.0).shadow_colored(30.0, shape, accent, accent),
                         );
                         ui.spacer(Modifier::new().height(20.0));
