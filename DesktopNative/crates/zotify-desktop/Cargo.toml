@@ -26,6 +26,8 @@ serde_json.workspace = true
 sha2.workspace = true
 getrandom.workspace = true
 zbus.workspace = true
+# Already built as part of zbus: its Stream trait, to wait on a D-Bus signal stream (tray.rs).
+futures-core = "0.3.34"
 libc.workspace = true
 arboard.workspace = true
 

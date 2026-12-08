@@ -3025,6 +3025,7 @@ dependencies = [
  "arboard",
  "cosmic-text",
  "fast_image_resize",
+ "futures-core",
  "getrandom 0.4.3",
  "image",
  "libc",

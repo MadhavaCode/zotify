@@ -3,7 +3,8 @@
 //! one Zotify runs: a second launch finds it taken and asks this one to show its window.
 //!
 //! zbus runs on a thread of its own ("dbus"). Calls from the desktop are posted to the main
-//! thread; the player's changes go to the D-Bus thread through a small queue.
+//! thread; the player's changes go to the D-Bus thread through a small queue. The tray item
+//! (tray.rs) shares the connection.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -14,12 +15,14 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
+use futures_core::Stream;
 use zbus::object_server::SignalEmitter;
 use zbus::wire::{ObjectPath, Variant};
 use zbus::{Connection, interface};
 use zotify_core::playback::state::PlayerState;
 use zrt::rt::{self, MainHandle};
 
+use super::tray::{self, TrayItem};
 use crate::names;
 
 const OBJECT_PATH: &str = "/org/mpris/MediaPlayer2";
@@ -233,7 +236,7 @@ impl Queue {
 }
 
 /// Runs a command on the main thread.
-fn send(main: &MainHandle, command: Command) {
+pub(super) fn send(main: &MainHandle, command: Command) {
     main.post(move || CONTROLS.with(|c| c.borrow().as_ref().map(|f| f(command))).unwrap_or(()));
 }
 
@@ -491,7 +494,8 @@ fn run(main: MainHandle, shared: Arc<Mutex<Shared>>, queue: Arc<Queue>, tx: mpsc
             .allow_name_replacements(false)
             .replace_existing_names(false)
             .serve_at(OBJECT_PATH, Root { main: main.clone() })
-            .serve_at(OBJECT_PATH, Player { main, shared: shared.clone() })
+            .serve_at(OBJECT_PATH, Player { main: main.clone(), shared: shared.clone() })
+            .serve_at(tray::OBJECT_PATH, TrayItem { main })
             .build()
             .await;
         let connection = match built {
@@ -509,8 +513,24 @@ fn run(main: MainHandle, shared: Arc<Mutex<Shared>>, queue: Arc<Queue>, tx: mpsc
         let Ok(emitter) = SignalEmitter::new(&connection, OBJECT_PATH) else {
             return;
         };
+        // In the tray with the apps running in the background; again whenever a tray starts.
+        let mut trays = tray::watcher_changes(&connection).await;
+        tray::register(&connection).await;
         loop {
-            let updates = queue.next().await;
+            let updates = match next_event(&queue, &mut trays).await {
+                Event::Updates(updates) => updates,
+                Event::Tray(Some(Ok(message))) => {
+                    if tray::watcher_started(&message) {
+                        tray::register(&connection).await;
+                    }
+                    continue;
+                }
+                Event::Tray(Some(Err(_))) => continue,
+                Event::Tray(None) => {
+                    trays = None;
+                    continue;
+                }
+            };
             let mut announce = false;
             let mut seeked: Option<i64> = None;
             for update in updates {
@@ -567,6 +587,31 @@ fn run(main: MainHandle, shared: Arc<Mutex<Shared>>, queue: Arc<Queue>, tx: mpsc
     });
 }
 
+/// What the D-Bus thread wakes up for.
+enum Event {
+    /// The player changed (or Zotify is quitting).
+    Updates(Vec<Update>),
+    /// A tray started or stopped (None: no more news of them).
+    Tray(Option<zbus::Result<zbus::Message>>),
+}
+
+/// Waits for the player's next changes or news of a tray, whichever comes first.
+async fn next_event(queue: &Arc<Queue>, trays: &mut Option<zbus::MessageStream>) -> Event {
+    let mut updates = std::pin::pin!(queue.next());
+    std::future::poll_fn(|cx| {
+        if let Poll::Ready(u) = updates.as_mut().poll(cx) {
+            return Poll::Ready(Event::Updates(u));
+        }
+        if let Some(stream) = trays.as_mut()
+            && let Poll::Ready(m) = Pin::new(stream).poll_next(cx)
+        {
+            return Poll::Ready(Event::Tray(m));
+        }
+        Poll::Pending
+    })
+    .await
+}
+
 impl Mpris {
     /// Sets what the media controls' commands do (on the main thread).
     pub fn set_controls(&self, controls: impl Fn(Command) + 'static) {
@@ -608,6 +653,114 @@ mod tests {
     #[test]
     fn track_paths_are_safe() {
         assert_eq!(track_path("ab-12_Z.é"), "/com/madhava/zotify/track/ab_12_Z__");
+    }
+
+    /// On the real session bus with a tray running (e.g. Quickshell): Zotify shows up in the
+    /// tray with its id and icon, a click asks for the window, and quitting takes it away.
+    /// `cargo test --profile quick -p zotify-desktop -- --ignored in_the_tray` (the dev build's
+    /// names, so it never meets the installed app; a dev build must not be running).
+    #[test]
+    #[ignore = "needs the session bus and a tray"]
+    fn in_the_tray_while_running() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use zbus::wire::OwnedVariant;
+
+        rt::init(|| {});
+        let mpris = match claim().wait() {
+            Claim::Got(m) => m,
+            Claim::Taken => panic!("a dev build of Zotify is running: quit it first"),
+            Claim::NoBus(e) => panic!("no session bus: {e}"),
+        };
+        let heard: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let h = heard.clone();
+        mpris.set_controls(move |c| h.borrow_mut().push(format!("{c:?}")));
+
+        let get = |c: &Connection, dest: &str, path: &str, iface: &str, prop: &str| -> zbus::Result<OwnedVariant> {
+            zbus::block_on(async {
+                let reply = c.call_method(Some(dest), path, Some("org.freedesktop.DBus.Properties"), "Get", &(iface, prop)).await?;
+                let value = reply.body().deserialize::<Variant>()?.try_into_owned()?;
+                Ok(value)
+            })
+        };
+        let me = zbus::block_on(Connection::session()).expect("session bus");
+        let item_id = |service: &str| -> Option<String> {
+            let v = get(&me, service, "/StatusNotifierItem", "org.kde.StatusNotifierItem", "Id").ok()?;
+            String::try_from(v).ok()
+        };
+        // Ours among the tray's items (it registers by its unique name, at /StatusNotifierItem).
+        let find = || -> Option<String> {
+            let items =
+                get(&me, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", "RegisteredStatusNotifierItems").ok()?;
+            let items: Vec<String> = items.try_into().ok()?;
+            items.into_iter().filter_map(|i| i.split('/').next().map(str::to_string)).find(|s| item_id(s).as_deref() == Some(names::DESKTOP_ENTRY))
+        };
+        let mut service = None;
+        for _ in 0..40 {
+            service = find();
+            if service.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let service = service.expect("Zotify in the tray");
+        let pixmaps = get(&me, &service, "/StatusNotifierItem", "org.kde.StatusNotifierItem", "IconPixmap").expect("icon");
+        assert_eq!(pixmaps.value_signature().to_string(), "a(iiay)");
+        let status: String = get(&me, &service, "/StatusNotifierItem", "org.kde.StatusNotifierItem", "Status").unwrap().try_into().unwrap();
+        assert_eq!(status, "Active");
+
+        // Sitting in the tray costs nothing: no thread wakes up while nothing happens.
+        let switches = || -> u64 {
+            let mut total = 0;
+            for task in std::fs::read_dir("/proc/self/task").into_iter().flatten().flatten() {
+                let path = task.path();
+                // The test's own thread (the one sleeping here) is left out.
+                if path.file_name().and_then(|n| n.to_str()) == Some(&this_thread_id()) {
+                    continue;
+                }
+                let status = std::fs::read_to_string(path.join("status")).unwrap_or_default();
+                for line in status.lines() {
+                    if let Some(v) = line.strip_prefix("voluntary_ctxt_switches:").or_else(|| line.strip_prefix("nonvoluntary_ctxt_switches:")) {
+                        total += v.trim().parse::<u64>().unwrap_or(0);
+                    }
+                }
+            }
+            total
+        };
+        std::thread::sleep(Duration::from_millis(500));
+        let before = switches();
+        std::thread::sleep(Duration::from_secs(5));
+        assert_eq!(switches(), before, "a thread woke up while Zotify sat in the tray");
+
+        // A click opens the window.
+        zbus::block_on(me.call_method(Some(service.as_str()), "/StatusNotifierItem", Some("org.kde.StatusNotifierItem"), "Activate", &(0i32, 0i32)))
+            .expect("Activate");
+        for _ in 0..40 {
+            rt::run_ready();
+            if !heard.borrow().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(*heard.borrow(), vec!["Raise".to_string()]);
+
+        // Quitting: gone from the tray.
+        mpris.close();
+        let mut gone = false;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(50));
+            if find().is_none() {
+                gone = true;
+                break;
+            }
+        }
+        assert!(gone, "still in the tray after quitting");
+    }
+
+    /// This thread's id as /proc/self/task names it.
+    fn this_thread_id() -> String {
+        // SAFETY: gettid has no preconditions.
+        unsafe { libc::gettid() }.to_string()
     }
 
     #[test]
