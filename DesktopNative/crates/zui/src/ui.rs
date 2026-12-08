@@ -505,6 +505,9 @@ impl<'a> Ui<'a> {
             item_animations: RefCell::new(HashMap::new()),
         });
         let lazy_for_build = lazy.clone();
+        // Items built past the ones shown last layout (read ahead) are off screen while built.
+        let shown: Option<std::collections::HashSet<u64>> =
+            config.state.laid_out_once.get().then(|| config.state.info.borrow().visible.iter().map(|i| i.key).collect());
         let modifier = modifier.lazy_wheel(&config.state, config.vertical, self.tree.scale);
         self.node_at(id, Kind::Lazy(lazy), modifier, move |ui| {
             for index in range.0..range.1 {
@@ -516,7 +519,10 @@ impl<'a> Ui<'a> {
                 h.u(key);
                 let item_id = h.0;
                 let local = index - start;
-                let child = ui.node_at(item_id, Kind::Box { align: Align::TOP_START, propagate_min: false }, Modifier::new(), |ui| content(ui, local));
+                let offscreen = shown.as_ref().is_some_and(|s| !s.contains(&key));
+                let child = crate::offscreen_while(offscreen, || {
+                    ui.node_at(item_id, Kind::Box { align: Align::TOP_START, propagate_min: false }, Modifier::new(), |ui| content(ui, local))
+                });
                 lazy_for_build.built.borrow_mut().push((index, child));
                 // animateItem on the item's root.
                 let first = ui.tree.nodes[child].children.first().copied();

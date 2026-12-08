@@ -42,6 +42,9 @@ pub struct Engine {
     pub scale: f32,
     /// Paint everything next frame (after a resize or when the window shows again).
     pub full_repaint: bool,
+    /// Frames are built, laid out and recorded but not painted (nothing shows them yet); the
+    /// first one painted after is painted whole.
+    pub hold_paint: bool,
     /// Frames built (for tests and measurements).
     pub frames: u64,
 }
@@ -61,6 +64,7 @@ impl Engine {
             size: (0, 0),
             scale: 1.0,
             full_repaint: true,
+            hold_paint: false,
             frames: 0,
         }
     }
@@ -145,7 +149,8 @@ impl Engine {
         self.paint_recorded(w, h, scale)
     }
 
-    fn paint(&mut self, w: i32, h: i32, scale: f32) -> Vec<IRect> {
+    /// Records and paints the current tree again (e.g. once [hold_paint] is lifted).
+    pub fn paint(&mut self, w: i32, h: i32, scale: f32) -> Vec<IRect> {
         self.recorder.record(&self.tree, 0, w as f32, h as f32);
         self.recorder.sized.clear();
         self.recorder.placed.clear();
@@ -153,6 +158,11 @@ impl Engine {
     }
 
     fn paint_recorded(&mut self, w: i32, h: i32, scale: f32) -> Vec<IRect> {
+        if self.hold_paint {
+            self.full_repaint = true;
+            self.update_hover();
+            return Vec::new();
+        }
         let light = Light::for_window(w as f32, h as f32, scale);
         let full = std::mem::take(&mut self.full_repaint);
         let damage = self.renderer.render(&self.recorder.list, w.max(1) as u32, h.max(1) as u32, light, full).to_vec();

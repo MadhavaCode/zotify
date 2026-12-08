@@ -67,7 +67,7 @@ pub struct LazyState {
     first_key: Cell<Option<Key>>,
     pending: Cell<f32>,
     request: Cell<Option<(usize, i32)>>,
-    info: RefCell<LayoutInfo>,
+    pub(crate) info: RefCell<LayoutInfo>,
     sizes: RefCell<HashMap<Key, i32>>,
     can_back: Cell<bool>,
     can_forward: Cell<bool>,
@@ -76,7 +76,7 @@ pub struct LazyState {
     anims: RefCell<HashMap<Key, ItemAnim>>,
     last_positions: RefCell<HashMap<Key, i32>>,
     last_keys: RefCell<HashSet<Key>>,
-    laid_out_once: Cell<bool>,
+    pub(crate) laid_out_once: Cell<bool>,
     pub(crate) snapshots: RefCell<HashMap<Key, (Rc<Vec<Op>>, i32, i32, ItemAnimation)>>,
     pub(crate) disappearing: RefCell<Vec<Disappearing>>,
     scroll_anim: RefCell<Option<Rc<Anim>>>,
@@ -578,6 +578,19 @@ pub fn measure(tree: &mut Tree, id: NodeId, lazy: &Rc<LazyNode>, c: Constraints)
         lines.tree.rebuild = true;
         return if vertical { (c.min_w, c.constrain_h(viewport)) } else { (c.constrain_w(viewport), c.min_h) };
     }
+    // The lines just past the end are measured too, but not placed or drawn (LazyList's
+    // prefetch): what they load at their size, like covers, is ready before they scroll in.
+    if main_max != INF {
+        let mut room = viewport / 2;
+        let mut l = placed_lines.last().map(|(l, _)| l + 1).unwrap_or(line_count);
+        while l < line_count && room > 0 && lines.items(l).all(|i| lines.built.contains_key(&i)) {
+            match lines.size(l) {
+                Some(s) => room -= s + spacing,
+                None => break,
+            }
+            l += 1;
+        }
+    }
     // LazyListState.onScroll: a fraction of a pixel left over is kept for the next scroll (slow
     // scrolls still move, a pixel at a time); a bigger leftover (the list's end) is dropped.
     let left = delta - consumed as f32;
@@ -841,6 +854,32 @@ mod tests {
         }
         assert_eq!(pixel(&engine, 90), (255, 0), "row 0 is 100 px tall");
         assert_eq!(pixel(&engine, 120), (0, 255), "row 1 arrived at 100..140");
+    }
+
+    #[test]
+    fn rows_just_past_the_end_are_measured_and_marked_off_screen() {
+        // 200 px shows rows 0..5; half a screen more (rows 5..8) is measured but not drawn.
+        let mut engine = Engine::new(Color::BLACK);
+        let state = Rc::new(LazyState::new(0, 0));
+        let seen: Rc<std::cell::RefCell<Vec<(usize, Option<crate::geom::Constraints>, bool)>>> = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let s = seen.clone();
+        let mut build = rows(&state, move |ui, i| {
+            let s = s.clone();
+            ui.box_with_known_constraints(Modifier::new().fill_max_width().height(40.0), crate::modifier::Align::TOP_START, move |_, c| {
+                s.borrow_mut().push((i, c, crate::building_offscreen()));
+            });
+        });
+        engine.frame(100, 200, 1.0, 0, true, &mut build);
+        let last: std::collections::HashMap<usize, (bool, bool)> =
+            seen.borrow().iter().map(|(i, c, off)| (*i, (c.is_some_and(|c| c.max_w == 100), *off))).collect();
+        for i in 0..5 {
+            assert_eq!(last.get(&i), Some(&(true, false)), "row {i} is on screen, with its size");
+        }
+        for i in 5..8 {
+            assert_eq!(last.get(&i), Some(&(true, true)), "row {i} is read ahead: sized, off screen");
+        }
+        let shown: Vec<usize> = state.layout_info().visible.iter().map(|v| v.index).collect();
+        assert_eq!(shown, vec![0, 1, 2, 3, 4], "only the rows on screen are placed");
     }
 
     #[test]

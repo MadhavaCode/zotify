@@ -53,6 +53,27 @@ pub fn set_frame_hook(hook: impl Fn() + 'static) {
     FRAME_HOOK.with(|h| *h.borrow_mut() = Some(std::rc::Rc::new(hook)));
 }
 
+thread_local! {
+    static OFFSCREEN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Runs [f] (building part of the frame) marked off screen when [offscreen].
+pub fn offscreen_while<T>(offscreen: bool, f: impl FnOnce() -> T) -> T {
+    if !offscreen {
+        return f();
+    }
+    OFFSCREEN.with(|o| o.set(o.get() + 1));
+    let out = f();
+    OFFSCREEN.with(|o| o.set(o.get() - 1));
+    out
+}
+
+/// Whether what's being built now is off screen: a list item built ahead of scrolling into
+/// view (its pictures can load without anyone waiting on them).
+pub fn building_offscreen() -> bool {
+    OFFSCREEN.with(|o| o.get() > 0)
+}
+
 /// Something on screen changed: draw a new frame soon.
 pub fn request_frame() {
     let hook = FRAME_HOOK.with(|h| h.borrow().clone());

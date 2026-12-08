@@ -506,6 +506,17 @@ fn tween_value(duration_ms: i32, delay_ms: i32, easing: Easing, play_ns: i64, fr
 
 thread_local! {
     static CLOCK: Clock = Clock::default();
+    static INSTANT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// While on, every animation that starts lands on its target at the next frame (nothing is on
+/// screen to watch it: a window being made ready before it's first shown).
+pub fn set_instant(on: bool) {
+    INSTANT.with(|i| i.set(on));
+}
+
+pub fn is_instant() -> bool {
+    INSTANT.with(|i| i.get())
 }
 
 #[derive(Default)]
@@ -719,6 +730,9 @@ impl AnimVec {
             let mut s = self.inner.state.borrow_mut();
             wakers = self.interrupt(&mut s);
             let dims = s.dims;
+            // Instant: a zero-length tween, which still lands on the next frame (so a loop of
+            // animations waits a frame each time rather than spinning).
+            let (spec, velocity) = if is_instant() { (Spec::tween(0, 0, Easing::Linear), Some([0.0; MAX_DIMS])) } else { (spec, velocity) };
             let initial_velocity = velocity.unwrap_or(s.velocity);
             let run = Run::new(spec, dims, s.value, initial_velocity, target);
             s.target = target;
@@ -937,6 +951,25 @@ mod tests {
         assert!((320..=325).contains(&ms), "{ms}");
         let (v, _) = spring_step(1.0, 420.0, 1.0, 0.0, 0.0, ms);
         assert!((1.0 - v).abs() <= 0.011, "{v}");
+    }
+
+    #[test]
+    fn instant_lands_on_the_next_frame() {
+        set_instant(true);
+        let a = Anim::new(0.0);
+        drop(a.animate_to(1.0, Spec::spring(1.0, 50.0)));
+        // Not at once (a loop of animations still waits a frame each time) …
+        assert_eq!(a.value(), 0.0);
+        assert!(a.is_running());
+        // … but on the next frame, however slow the spring.
+        tick(1_000_000);
+        assert_eq!(a.value(), 1.0);
+        assert!(!a.is_running());
+        set_instant(false);
+        drop(a.animate_to(0.0, Spec::spring(1.0, 50.0)));
+        tick(2_000_000);
+        tick(18_000_000);
+        assert!(a.value() > 0.5, "off again: animates normally ({})", a.value());
     }
 
     #[test]
