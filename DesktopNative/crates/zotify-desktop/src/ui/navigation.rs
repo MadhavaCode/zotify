@@ -60,6 +60,11 @@ impl Entry {
         v
     }
 
+    /// Scroll positions go (lists start at the top again); everything else stays.
+    fn forget_scroll(&self) {
+        self.store.borrow_mut().retain(|_, v| !v.is::<Rc<zui::lazy::LazyState>>());
+    }
+
     /// The screen left for good: its state goes.
     pub fn clear(&self) {
         self.store.borrow_mut().clear();
@@ -185,30 +190,25 @@ impl Navigator {
             return true;
         }
         if self.tab.get() != Tab::Home {
+            self.leave_tab();
             self.last_move.set(Move::Tab);
             self.tab.set(Tab::Home);
+            self.enter_tab();
             zui::request_frame();
             return true;
         }
         false
     }
 
-    /// Clicking the tab you're on goes back to its root, then to the top of it. Home is
-    /// always Home: leaving it lets its pages go, so coming back shows the Home page itself.
+    /// Clicking the tab you're on goes back to its root, then to the top of it. A tab always
+    /// opens on its own page: leaving one lets its pages go, so Home shows Home and Library
+    /// shows Library, whatever was open there before.
     pub fn select(&self, tab: Tab) {
         if tab != self.tab.get() {
-            if self.tab.get() == Tab::Home {
-                let mut stack = self.home.borrow_mut();
-                // The page showing lets go of its state once it has faded away (pages()); the
-                // ones under it aren't showing, so they let go here.
-                let last = stack.len() - 1;
-                for entry in stack.iter().take(last).skip(1) {
-                    entry.clear();
-                }
-                stack.truncate(1);
-            }
+            self.leave_tab();
             self.last_move.set(Move::Tab);
             self.tab.set(tab);
+            self.enter_tab();
             zui::request_frame();
             return;
         }
@@ -225,6 +225,25 @@ impl Navigator {
             self.scroll_to_top.set(self.scroll_to_top.get() + 1);
         }
         zui::request_frame();
+    }
+
+    /// The tab you're on is being left: back to its root page.
+    fn leave_tab(&self) {
+        let mut stack = self.stack().borrow_mut();
+        // The page showing lets go of its state once it has faded away (pages()); the ones
+        // under it aren't showing, so they let go here.
+        let last = stack.len() - 1;
+        for entry in stack.iter().take(last).skip(1) {
+            entry.clear();
+        }
+        stack.truncate(1);
+    }
+
+    /// A tab comes up fresh, at the top of its page (it wasn't showing, so nothing jumps).
+    fn enter_tab(&self) {
+        if let Some(root) = self.stack().borrow().first() {
+            root.forget_scroll();
+        }
     }
 
     /// Closes every page showing [route] (a playlist just deleted): the one you're looking at
@@ -281,7 +300,9 @@ mod tests {
         assert_eq!(n.depth(), 1, "Home is always Home");
         assert_eq!(n.current().route, Route::Home);
         n.select(Tab::Library);
-        assert_eq!(n.current().route, Route::Artist("x".into()), "Library keeps its pages");
+        assert_eq!(n.depth(), 1, "Library is always Library");
+        assert_eq!(n.current().route, Route::Library);
+        n.open(Route::Artist("x".into()));
         assert!(n.back());
         assert_eq!(n.last_move(), Move::Back);
         assert!(n.back());
@@ -331,6 +352,17 @@ mod tests {
         }
         assert_eq!(n.depth(), MAX_DEPTH);
         assert_eq!(n.stack().borrow()[0].route, Route::Home);
+    }
+
+    #[test]
+    fn a_tab_opens_at_the_top() {
+        let n = Navigator::new();
+        let list = n.current().keep("home.list", || Rc::new(zui::lazy::LazyState::new(7, 0)));
+        let other = n.current().keep("home.other", || 5);
+        n.select(Tab::Library);
+        n.select(Tab::Home);
+        assert!(!Rc::ptr_eq(&list, &n.current().keep("home.list", || Rc::new(zui::lazy::LazyState::new(0, 0)))));
+        assert!(Rc::ptr_eq(&other, &n.current().keep("home.other", || 6)));
     }
 
     #[test]
