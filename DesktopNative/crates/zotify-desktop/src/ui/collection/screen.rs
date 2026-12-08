@@ -28,7 +28,6 @@ use crate::ui::components::pressable::pressable;
 use crate::ui::components::rows::{album_tile, genre_color, song_row};
 use crate::ui::components::shelf::shelf;
 use crate::ui::components::state_views::{collection_skeleton, error_view, loading_more, message_view};
-use crate::ui::home::screen::status_bar_scrim;
 use crate::ui::images::Images;
 use crate::ui::navigation::{Route, kept};
 use crate::ui::playlists::actions::PlaylistSpot;
@@ -227,7 +226,6 @@ pub fn collection_screen(ui: &mut Ui, images: &Rc<Images>, accents: &Rc<Accents>
             }
         });
 
-        status_bar_scrim(ui);
         compact_top_bar(ui, header.as_ref().map(|h| h.title.as_str()).unwrap_or(""), collapsed && header.is_some());
     });
 }

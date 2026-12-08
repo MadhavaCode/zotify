@@ -20,7 +20,6 @@ use crate::ui::components::fields::search_field;
 use crate::ui::components::page_light::{self, PageLight};
 use crate::ui::components::rows::{MediaRowOptions, album_tile, filter_pill, genre_card, media_row, row_surface, song_count};
 use crate::ui::components::state_views::{error_view, grid_skeletons, loading_more, message_view, song_row_skeletons};
-use crate::ui::home::screen::status_bar_scrim;
 use crate::ui::images::Images;
 use crate::ui::library::view_model::{LibrarySection, LibraryViewModel};
 use crate::ui::navigation::{Route, kept};
@@ -109,7 +108,6 @@ pub fn library_screen(ui: &mut Ui, images: &Rc<Images>, vm: &Rc<LibraryViewModel
             section_content(scope, &images, vm, section, artist_query, p);
         });
 
-        status_bar_scrim(ui);
         compact_top_bar(ui, "Library", collapsed);
     });
 }

@@ -6,11 +6,9 @@ use std::rc::Rc;
 use zotify_core::data::models::Song;
 use zotify_core::playback::source::QueueSource;
 use zotify_core::playback::state::PlayerState;
-use zui::Color;
-use zui::geom::{Point, Rect};
+use zui::geom::Point;
 use zui::lazy::{ItemAnimation, LazyState};
 use zui::modifier::{Align, Arrangement, Modifier, PaddingValues};
-use zui::paint::{Blend, Brush};
 use zui::transition::Change;
 use zui::ui::{LazyConfig, Ui};
 
@@ -310,17 +308,6 @@ pub fn home_screen(ui: &mut Ui, images: &Rc<Images>, vm: &Rc<HomeViewModel>, p: 
             }
         });
 
-        status_bar_scrim(ui);
         compact_top_bar(ui, "Home", collapsed);
     });
-}
-
-/// StatusBarScrim on the desktop: no status bar, so a 12 dp fade from black at the top.
-#[track_caller]
-pub fn status_bar_scrim(ui: &mut Ui) {
-    ui.leaf(Modifier::new().fill_max_width().height(12.0).draw_behind(|d| {
-        let (w, h) = d.size;
-        let brush = Brush::vertical(vec![colors::BLACK.with_alpha(0.85), Color::TRANSPARENT], 0.0, h);
-        d.rect_brush(&brush, Rect::new(0.0, 0.0, w, h), Blend::SrcOver);
-    }));
 }
