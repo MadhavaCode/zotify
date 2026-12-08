@@ -336,4 +336,10 @@ bug list.
   the page glow no longer fades as you scroll (Home, collections; the sidebar's share follows).
 - **Sidebar**: the + sits right after "Playlists", 16 dp in a 24 dp button; row height kept.
 - Tests: 75. Frame costs unchanged; 0 frames while idle.
+- **Bottom row whole** (your follow-up): at your window size (about 1876×1036: a 948 px list
+  area, 70 px song rows, so 13½ rows) a top-aligned rest left the last row cut by the player
+  bar. Vertical lists now rest with the gap before a row at the bottom edge (`rest_edges`
+  shifts line starts by the viewport): the last row ends whole above the bar, the top row may
+  be cut. Horizontal lists (shelves) still rest with a tile at their start. Checked at that
+  size: Home (single notches, back up, a burst), a playlist, the Albums grid.
 
