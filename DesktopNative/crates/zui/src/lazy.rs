@@ -57,8 +57,10 @@ impl LayoutInfo {
     }
 
     /// The scroll distances (px, from where the list is now) that put an edge where the list
-    /// may rest: a line's start at the viewport's start, the list's very top (padding shown),
-    /// its very end. Known lines exactly; past them, one line pitch at a time, covering lo..hi.
+    /// may rest: the gap before a line at the viewport's far edge (a vertical list's bottom,
+    /// just above the player bar: the row there ends whole and the next one hasn't begun; a
+    /// horizontal one's start), the list's very top (padding shown), its very end. Known lines
+    /// exactly; past them, one line pitch at a time, covering lo..hi.
     /// Also the top and the end, when they're laid out (nothing lies past them).
     fn rest_edges(&self, lo: f32, hi: f32) -> (Vec<f32>, Option<f32>, Option<f32>) {
         let all = || self.visible.iter().chain(self.beyond.iter());
@@ -68,12 +70,13 @@ impl LayoutInfo {
         let (Some(first), Some(last)) = (all().min_by_key(|i| i.index), all().max_by_key(|i| i.index)) else {
             return (Vec::new(), None, None);
         };
+        // Line starts, then moved to where they meet: the viewport's bottom (vertical) or start.
+        let shift = if self.vertical { self.main_viewport() as f32 } else { 0.0 };
+        let (lo, hi) = (lo + shift, hi + shift);
         let mut edges: Vec<f32> = starts.iter().map(|&o| o as f32).collect();
         let top = (first.index == 0).then(|| (first.offset - self.before_padding) as f32);
         let end =
             (last.index + 1 == self.total).then(|| ((last.offset + last.size + self.after_padding - self.main_viewport()) as f32).max(top.unwrap_or(0.0)));
-        edges.extend(top);
-        edges.extend(end);
         // Beyond the lines laid out: steps of the nearest known pitch.
         let pitch = |a: i32, b: i32, fallback: i32| ((b - a).max(fallback)).max(1) as f32;
         if end.is_none()
@@ -102,6 +105,11 @@ impl LayoutInfo {
                 e -= p;
             }
         }
+        for e in edges.iter_mut() {
+            *e -= shift;
+        }
+        edges.extend(top);
+        edges.extend(end);
         // Nothing past the ends.
         edges.retain(|&e| top.is_none_or(|t| e >= t - 0.5) && end.is_none_or(|n| e <= n + 0.5));
         (edges, top, end)
@@ -962,10 +970,12 @@ pub fn item_animation_of(mods: &[Mod]) -> Option<ItemAnimation> {
 mod tests {
     use super::*;
 
+    // A 630 px viewport: not a whole number of 60 px rows, so the bottom edge and the rows'
+    // own edges differ.
     fn lines(first_index: usize, first_offset: i32, count: usize, size: i32, gap: i32, total: usize) -> LayoutInfo {
         let visible =
             (0..count).map(|n| ItemInfo { index: first_index + n, key: Key::default(), offset: first_offset + n as i32 * (size + gap), size }).collect();
-        LayoutInfo { visible, total, viewport: (800, 600), before_padding: 0, after_padding: 16, vertical: true, beyond: Vec::new() }
+        LayoutInfo { visible, total, viewport: (800, 630), before_padding: 0, after_padding: 16, vertical: true, beyond: Vec::new() }
     }
 
     fn landing(info: LayoutInfo, from: f32, to: f32) -> f32 {
@@ -974,24 +984,30 @@ mod tests {
         state.landing(from, to)
     }
 
+    /// Where the viewport's bottom edge falls inside a row after scrolling [by] (0 = in the gap
+    /// before a row: the row above ends whole).
+    fn bottom_in_row(first_offset: i32, by: f32) -> i32 {
+        (630 + by as i32 - first_offset).rem_euclid(60)
+    }
+
     #[test]
-    fn wheel_steps_land_between_rows() {
+    fn wheel_steps_stop_with_the_bottom_between_rows() {
         // 60 px rows, the first one 20 px above the top.
         let info = || lines(5, -20, 12, 56, 4, 100);
-        assert_eq!(landing(info(), 0.0, 95.0), 100.0);
-        assert_eq!(landing(info(), 0.0, 30.0), 40.0, "at least one row on");
-        assert_eq!(landing(info(), 0.0, -95.0), -80.0, "above the laid-out rows: one pitch at a time");
-        assert_eq!(landing(info(), 100.0, 195.0), 220.0);
-        // Far past the rows laid out: still a row edge.
-        assert_eq!(landing(info(), 0.0, 1000.0) % 60.0, 40.0);
+        for (from, to) in [(0.0, 95.0), (0.0, 30.0), (0.0, -95.0), (100.0, 195.0), (0.0, 990.0)] {
+            let at = landing(info(), from, to);
+            assert_eq!(bottom_in_row(-20, at), 0, "{from} -> {to} landed at {at}");
+            assert!((at - from) * (to - from) > 0.0, "it moves the way the wheel turned");
+        }
+        assert_eq!(landing(info(), 0.0, 95.0), 70.0, "the nearest such place");
+        assert_eq!(landing(info(), 0.0, -95.0), -110.0);
     }
 
     #[test]
     fn wheel_steps_stop_at_the_ends() {
         // The last rows: the end is a resting place, nothing past it.
-        let end = lines(90, 0, 10, 56, 4, 100);
-        let stop = (9 * 60 + 56 + 16 - 600) as f32;
-        assert_eq!(landing(end, 0.0, 400.0), stop);
+        let end = lines(85, 0, 15, 56, 4, 100);
+        assert_eq!(landing(end, 0.0, 400.0), (14 * 60 + 56 + 16 - 630) as f32);
         // The top: padding shown, nothing above it.
         let mut top = lines(0, 30, 10, 56, 4, 100);
         top.before_padding = 30;
@@ -1004,7 +1020,7 @@ mod tests {
         let mut info = lines(1, 0, 10, 56, 4, 100);
         info.beyond.push(ItemInfo { index: 0, key: 0, offset: -454, size: 450 });
         info.before_padding = 56;
-        assert_eq!(landing(info.clone(), 0.0, -95.0), -454.0, "onto the header, not a row's height into it");
+        assert_eq!(landing(info.clone(), 0.0, -95.0), -90.0);
         assert_eq!(landing(info, -454.0, -549.0), -510.0, "then the very top, padding shown");
     }
 
@@ -1016,6 +1032,11 @@ mod tests {
                 info.visible.push(ItemInfo { index: line * 5 + col, key: Key::default(), offset: line as i32 * 250, size: 240 });
             }
         }
+        // The bottom (630) meets the fourth line's start (750).
+        assert_eq!(landing(info.clone(), 0.0, 95.0), 120.0);
+        // A horizontal list (a shelf) rests with a tile's start at its start.
+        info.vertical = false;
+        info.viewport = (630, 800);
         assert_eq!(landing(info, 0.0, 95.0), 250.0);
     }
 
