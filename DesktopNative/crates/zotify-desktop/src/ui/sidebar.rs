@@ -104,23 +104,20 @@ pub fn sidebar(
             select(Tab::Library)
         });
 
-        // Your playlists.
-        let (start, end) = if compact { (0.0, 0.0) } else { (24.0, 12.0) };
+        // Your playlists. The + sits right after the label, about its size; its smaller
+        // button keeps the row as tall as before (padding makes up the difference).
+        let (start, top, bottom) = if compact { (0.0, 28.0, 8.0) } else { (24.0, 33.0, 13.0) };
         ui.row(
-            Modifier::new().fill_max_width().padding4(start, 28.0, end, 8.0),
-            if compact { Arrangement::Center } else { Arrangement::Start },
+            Modifier::new().fill_max_width().padding4(start, top, 0.0, bottom),
+            if compact { Arrangement::Center } else { Arrangement::spaced_by(4.0) },
             Align::CENTER,
             |ui| {
                 if !compact {
-                    ui.text("Playlists", typography::LABEL_MEDIUM, colors::TEXT_TERTIARY, Modifier::new().weight(1.0));
+                    ui.text("Playlists", typography::LABEL_MEDIUM, colors::TEXT_TERTIARY, Modifier::new());
                 }
                 let new = actions.new_playlist.clone();
-                icon_circle_button(
-                    ui,
-                    IconButton::new(Icon::Add).size(34.0, 20.0).tint(colors::TEXT_SECONDARY),
-                    Modifier::new().tag("New playlist"),
-                    move || new(),
-                );
+                let button = if compact { IconButton::new(Icon::Add).size(34.0, 20.0) } else { IconButton::new(Icon::Add).size(24.0, 16.0) };
+                icon_circle_button(ui, button.tint(colors::TEXT_SECONDARY), Modifier::new().tag("New playlist"), move || new());
             },
         );
         let liked_selected = *place == SidebarPlace::Page(Route::Liked);
