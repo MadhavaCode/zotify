@@ -308,3 +308,12 @@ bug list.
   playlist; no frames drawn while idle (3 × 2 s); slides 5.3 → 5.9 ms a frame, tab switches
   4–5 ms (1920×1080, quick build).
 
+## 2026-12-08 (night): cleaner edges
+
+- **Dark band at the top**: the phone's status-bar scrim (`status_bar_scrim`, a 12 dp fade
+  from black at 0.85) was still drawn on Home, Library and collection pages, so the page's top
+  edge was darker than the sidebar's (sampled: 44 at the edge against 125 below it). Removed.
+- **No dividing lines** between the sidebar, the page and the player bar (their hairlines are
+  gone; the glow already joins them). The Now playing / Up next panel keeps its edge, and the
+  small title bar of a scrolled page keeps its line.
+
