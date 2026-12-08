@@ -5,6 +5,7 @@ use std::rc::Rc;
 use zotify_core::data::models::{Album, Song};
 use zotify_core::data::urls::cover_size;
 use zui::Color;
+use zui::anim::Anim;
 use zui::color::lerp;
 use zui::geom::Point;
 use zui::modifier::{Align, Arrangement, Modifier};
@@ -14,7 +15,7 @@ use zui::tree::{TextAlign, TextSpec};
 use zui::ui::{State, Ui};
 
 use super::accent::{SONG_CHANGE_MS, accent, hsl};
-use super::buttons::{IconButton, icon_circle_button};
+use super::buttons::{IconButton, hover_light, icon_circle_button};
 use super::chrome::SCREEN_GUTTER;
 use super::cover_art::{CoverOptions, cover_art};
 use super::pointer::remember_anchor;
@@ -58,7 +59,8 @@ fn hover_state(ui: &mut Ui) -> (State<bool>, Modifier) {
 }
 
 /// One song in a list: cover (or track [number]), title, artist, (wide) album, length, and ⋯.
-/// The playing song's title is in the accent. Right-click or ⋯ opens its menu ([on_more] gets
+/// The playing song's title is in the accent; a row that becomes the playing one (clicked, or
+/// skipped to) flushes with the accent for a moment. Right-click or ⋯ opens its menu ([on_more] gets
 /// where, in the window).
 #[track_caller]
 #[allow(clippy::too_many_arguments)]
@@ -77,6 +79,7 @@ pub fn song_row(
     let (hovered, hover) = hover_state(ui);
     let highlight = row_highlight(ui, pressed.get(), hovered.get());
     let current = ui.animate_float(if is_current { 1.0 } else { 0.0 }, zui::anim::Spec::tween(SONG_CHANGE_MS, 0, motion::fast_out_slow_in()));
+    let flush = now_playing_flush(ui, is_current);
     let title_color = lerp(colors::TEXT_PRIMARY, accent, current);
     let wide = ui.local::<WideLists>().map(|w| w.0).unwrap_or(false);
     let more = remember_anchor(ui);
@@ -87,8 +90,21 @@ pub fn song_row(
         m = m.on_secondary_press(move |at| f(Some(at)));
     }
     let m = m.then(hover);
-    let m = pressable_with(ui, m, true, 0.992, Some(&pressed), on_click);
-    let m = m.clip(Shape::rounded(14.0)).background(highlight).padding_hv(16.0, 10.0);
+    let f = flush.clone();
+    let m = pressable_with(ui, m, true, 0.992, Some(&pressed), move || {
+        start_flush(&f);
+        on_click();
+    });
+    let m = m
+        .clip(Shape::rounded(14.0))
+        .background(highlight)
+        .draw_behind(move |d| {
+            let t = flush.value();
+            if t > 0.0 {
+                d.rect(accent.with_alpha(0.16 * t), zui::geom::Rect::new(0.0, 0.0, d.size.0, d.size.1));
+            }
+        })
+        .padding_hv(16.0, 10.0);
     let images = images.clone();
     let song = song.clone();
     ui.row(m, Arrangement::Start, Align::CENTER, move |ui| {
@@ -132,6 +148,41 @@ pub fn song_row(
     });
 }
 
+/// 1 → 0 once, when [is_current] turns on while the row is showing (not when it first shows
+/// already playing), or when the row is clicked; read while drawing.
+#[track_caller]
+fn now_playing_flush(ui: &mut Ui, is_current: bool) -> Rc<Anim> {
+    let flush: Rc<Anim> = ui.remember(|| Anim::new(0.0));
+    let was: Rc<std::cell::Cell<bool>> = ui.remember(|| std::cell::Cell::new(is_current));
+    if was.get() != is_current {
+        was.set(is_current);
+        if is_current {
+            let f = flush.clone();
+            ui.side_effect(move || start_flush(&f));
+        }
+    }
+    flush
+}
+
+fn start_flush(flush: &Rc<Anim>) {
+    flush.snap_to(1.0);
+    let f = flush.clone();
+    zrt::rt::spawn(async move {
+        f.animate_to(0.0, zui::anim::Spec::tween(900, 120, motion::emphasized_decelerate())).await;
+    });
+}
+
+/// A list row's ground: full width, lit under the pointer and while pressed, with the press.
+#[track_caller]
+pub fn row_surface(ui: &mut Ui, modifier: Modifier, on_click: impl Fn() + 'static) -> Modifier {
+    let pressed = ui.state(|| false);
+    let (hovered, hover) = hover_state(ui);
+    let highlight = row_highlight(ui, pressed.get(), hovered.get());
+    let m = modifier.fill_max_width().padding_h(8.0).then(hover);
+    let m = pressable_with(ui, m, true, 0.985, Some(&pressed), on_click);
+    m.clip(Shape::rounded(14.0)).background(highlight).padding_hv(16.0, 10.0)
+}
+
 /// A list row with art, a title and a line below: playlists and artists.
 pub struct MediaRowOptions {
     pub round: bool,
@@ -158,12 +209,7 @@ pub fn media_row(
     art: Option<&dyn Fn(&mut Ui)>,
     on_click: impl Fn() + 'static,
 ) {
-    let pressed = ui.state(|| false);
-    let (hovered, hover) = hover_state(ui);
-    let highlight = row_highlight(ui, pressed.get(), hovered.get());
-    let m = modifier.fill_max_width().padding_h(8.0).then(hover);
-    let m = pressable_with(ui, m, true, 0.985, Some(&pressed), on_click);
-    let m = m.clip(Shape::rounded(14.0)).background(highlight).padding_hv(16.0, 10.0);
+    let m = row_surface(ui, modifier, on_click);
     let cover = cover_art_id.map(str::to_string);
     ui.row(m, Arrangement::Start, Align::CENTER, |ui| {
         match art {
@@ -187,16 +233,18 @@ pub fn media_row(
     });
 }
 
-/// An album as a square cover with its name and artist (or year) below.
+/// An album as a square cover with its name and artist (or year) below. Under the pointer the
+/// cover leans in a little.
 #[track_caller]
 pub fn album_tile(ui: &mut Ui, images: &Rc<Images>, album: &Album, show_year: bool, modifier: Modifier, on_click: impl Fn() + 'static) {
-    let m = pressable(ui, modifier, true, 0.96, on_click);
+    let zoom = hover_zoom(ui);
+    let m = pressable(ui, modifier.then(zoom.1), true, 0.96, on_click);
     ui.column(m, Arrangement::Start, Align::TOP_START, |ui| {
         cover_art(
             ui,
             images,
             album.cover_art_id.as_deref(),
-            CoverOptions::by_modifier().corner(10.0).pixels(cover_size::LARGE).placeholder(Icon::Album),
+            CoverOptions::by_modifier().corner(10.0).pixels(cover_size::LARGE).placeholder(Icon::Album).zoom(zoom.0),
             Modifier::new().fill_max_width().aspect_ratio(1.0),
         );
         ui.spacer(Modifier::new().height(10.0));
@@ -216,12 +264,29 @@ pub fn album_tile(ui: &mut Ui, images: &Rc<Images>, album: &Album, show_year: bo
     });
 }
 
+/// A picture that leans in (scales up a touch) while the pointer is over it, eased with the
+/// settle spring; read while drawing, so nothing is laid out again.
+#[track_caller]
+pub fn hover_zoom(ui: &mut Ui) -> (Rc<Anim>, Modifier) {
+    let zoom: Rc<Anim> = ui.remember(|| Anim::new(1.0));
+    let cell = ui.remember(|| std::cell::Cell::new(false));
+    let z = zoom.clone();
+    let m = Modifier::new().hoverable(&cell, move |on| {
+        let z = z.clone();
+        zrt::rt::spawn(async move {
+            z.animate_to(if on { 1.045 } else { 1.0 }, motion::settle()).await;
+        });
+    });
+    (zoom, m)
+}
+
 /// A genre as a colored card; each genre always gets the same color.
 #[track_caller]
 pub fn genre_card(ui: &mut Ui, name: &str, songs: i32, modifier: Modifier, on_click: impl Fn() + 'static) {
-    let color = genre_color(name);
+    let (hover, hover_mod) = hover_light(ui, true);
+    let color = lerp(genre_color(name), Color::WHITE, 0.08 * hover);
     let shape = Shape::rounded(14.0);
-    let m = pressable(ui, modifier.height(100.0), true, 0.96, on_click);
+    let m = pressable(ui, modifier.height(100.0).then(hover_mod), true, 0.96, on_click);
     let m = m
         .clip(shape)
         .draw_behind(move |d| {
@@ -272,7 +337,9 @@ pub fn filter_pill(ui: &mut Ui, text: &str, selected: bool, modifier: Modifier, 
     let container = ui.animate_color(if selected { colors::TEXT_PRIMARY } else { colors::SURFACE2 }, spec);
     let content = ui.animate_color(if selected { colors::BLACK } else { colors::TEXT_PRIMARY }, spec);
     let edge = ui.animate_color(if selected { Color::TRANSPARENT } else { colors::HAIRLINE }, spec);
-    let m = pressable(ui, modifier.height(36.0), true, 0.94, on_click);
+    let (hover, hover_mod) = hover_light(ui, true);
+    let container = lerp(container, content.with_alpha(container.alpha()), 0.08 * hover);
+    let m = pressable(ui, modifier.height(36.0).then(hover_mod), true, 0.94, on_click);
     let m = m.clip(Shape::CIRCLE).background(container).border(1.0, edge, Shape::CIRCLE).padding_h(14.0);
     let text = text.to_string();
     ui.boxed(m, Align::CENTER, move |ui| {

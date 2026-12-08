@@ -8,17 +8,18 @@ use std::rc::Rc;
 use zotify_core::playback::state::PlayerState;
 use zrt::rt;
 use zui::Color;
+use zui::anim::{Anim, Spec};
 use zui::color::lerp;
 use zui::geom::{Point, Rect};
 use zui::input::{Button, Cursor, PointerKind};
 use zui::modifier::{Align, Arrangement, Modifier};
-use zui::transition::{Change, ContentTransform};
+use zui::transition::{Change, ContentTransform, SizeTransform};
 use zui::tree::TextAlign;
 use zui::ui::{Ui, hash_key};
 
 use crate::assets::Icon;
 use crate::ui::components::accent::accent;
-use crate::ui::components::buttons::{IconButton, icon_circle_button};
+use crate::ui::components::buttons::{IconButton, hover_light, icon_circle_button};
 use crate::ui::components::cover_art::{CoverOptions, cover_art};
 use crate::ui::components::pressable::pressable;
 use crate::ui::components::rows::{format_duration, text_one};
@@ -69,11 +70,30 @@ pub fn player_bar(ui: &mut Ui, images: &Rc<Images>, state: &PlayerState, liked: 
                     move |ui, cover| cover_art(ui, &images, cover.as_deref(), CoverOptions::new(56.0).corner(8.0), Modifier::new()),
                 );
                 ui.spacer(Modifier::new().width(14.0));
-                ui.column(Modifier::new().width_in(0.0, 280.0), Arrangement::Start, Align::TOP_START, |ui| {
-                    ui.text_line(song.title.as_str(), typography::TITLE_SMALL, colors::TEXT_PRIMARY, Modifier::new());
-                    ui.spacer(Modifier::new().height(2.0));
-                    ui.text_line(song.artist.as_str(), typography::BODY_SMALL, colors::TEXT_SECONDARY, Modifier::new());
-                });
+                // A new song's name rises in as the old one fades, with the cover.
+                let key = hash_key(&song.song_id);
+                let settle = motion::settle().with_threshold(1.0);
+                ui.animated_content(
+                    (song.title.clone(), song.artist.clone()),
+                    key,
+                    move |_, _| {
+                        // The heart beside it glides to the new name's end.
+                        ContentTransform::new(
+                            Change::none().fade(motion::fade_in(240, 70)).slide_v(settle, |h| h / 3),
+                            Change::none().fade(Spec::tween(110, 0, motion::fast_out_linear_in())).slide_v(settle, |h| -h / 4),
+                        )
+                        .using(Some(SizeTransform { clip: false, spec: settle }))
+                    },
+                    Align::CENTER_START,
+                    Modifier::new().width_in(0.0, 280.0),
+                    |ui, (title, artist)| {
+                        ui.column(Modifier::new(), Arrangement::Start, Align::TOP_START, |ui| {
+                            ui.text_line(title.as_str(), typography::TITLE_SMALL, colors::TEXT_PRIMARY, Modifier::new());
+                            ui.spacer(Modifier::new().height(2.0));
+                            ui.text_line(artist.as_str(), typography::BODY_SMALL, colors::TEXT_SECONDARY, Modifier::new());
+                        });
+                    },
+                );
             });
             ui.spacer(Modifier::new().width(6.0));
             heart_button(ui, liked, 40.0, actions.toggle_like.clone());
@@ -82,18 +102,9 @@ pub fn player_bar(ui: &mut Ui, images: &Rc<Images>, state: &PlayerState, liked: 
         // The controls and the seek line.
         ui.column(Modifier::new().weight(1.3).width_in(0.0, 640.0), Arrangement::Start, Align::TOP_CENTER, |ui| {
             ui.row(Modifier::new(), Arrangement::spaced_by(14.0), Align::CENTER, |ui| {
-                let previous = actions.previous.clone();
-                icon_circle_button(
-                    ui,
-                    IconButton::new(Icon::SkipPrevious).size(38.0, 24.0).tint(colors::TEXT_SECONDARY),
-                    Modifier::new().tag("Previous"),
-                    move || previous(),
-                );
+                skip_button(ui, Icon::SkipPrevious, -1.0, "Previous", actions.previous.clone());
                 play_pause_button(ui, state.play_when_ready, actions.play_pause.clone());
-                let next = actions.next.clone();
-                icon_circle_button(ui, IconButton::new(Icon::SkipNext).size(38.0, 24.0).tint(colors::TEXT_SECONDARY), Modifier::new().tag("Next"), move || {
-                    next()
-                });
+                skip_button(ui, Icon::SkipNext, 1.0, "Next", actions.next.clone());
             });
             ui.spacer(Modifier::new().height(4.0));
             seek_line(ui, state, actions.seek.clone());
@@ -110,18 +121,37 @@ pub fn player_bar(ui: &mut Ui, images: &Rc<Images>, state: &PlayerState, liked: 
     });
 }
 
-/// The heart: like or unlike the song that's playing.
+/// The heart: like or unlike the song that's playing. Clicking it to like sends a ring of the
+/// accent out from the heart as it pops in.
 #[track_caller]
 pub fn heart_button(ui: &mut Ui, liked: bool, size: f32, on_click: Rc<dyn Fn()>) {
     let accent = accent(ui);
+    let ring: Rc<Anim> = ui.remember(|| Anim::new(1.0));
+    let scale = ui.scale();
+    let r = ring.clone();
+    let ring_mod = Modifier::new().draw_behind(move |d| {
+        let t = r.value();
+        if t >= 1.0 {
+            return;
+        }
+        let (w, h) = d.size;
+        let center = Point::new(w / 2.0, h / 2.0);
+        let full = w.min(h) / 2.0;
+        // A soft disc swelling out from under the heart, and a thin ring running ahead of it.
+        d.circle(accent.with_alpha(0.22 * (1.0 - t)), center, full * (0.35 + 0.65 * t));
+        let radius = full * (0.45 + 0.6 * t);
+        let width = 2.0 * scale * (1.0 - t * 0.6);
+        d.arc(accent.with_alpha(0.75 * (1.0 - t)), Rect::new(center.x - radius, center.y - radius, radius * 2.0, radius * 2.0), 0.0, 360.0, width);
+    });
     ui.animated_content(
         liked,
         liked as u64,
         |_, _| ContentTransform::new(Change::none().scale(motion::pop(), 0.55).fade(motion::fade_in(120, 0)), Change::none().fade(motion::fade_out(90))),
         Align::TOP_START,
-        Modifier::new(),
+        ring_mod,
         move |ui, is_liked| {
             let f = on_click.clone();
+            let (liking, r) = (!*is_liked, ring.clone());
             icon_circle_button(
                 ui,
                 IconButton::new(if *is_liked { Icon::Favorite } else { Icon::FavoriteBorder }).size(size, 22.0).tint(if *is_liked {
@@ -130,7 +160,16 @@ pub fn heart_button(ui: &mut Ui, liked: bool, size: f32, on_click: Rc<dyn Fn()>)
                     colors::TEXT_SECONDARY
                 }),
                 Modifier::new().tag(if *is_liked { "Remove from Liked Songs" } else { "Add to Liked Songs" }),
-                move || f(),
+                move || {
+                    if liking {
+                        r.snap_to(0.0);
+                        let r = r.clone();
+                        rt::spawn(async move {
+                            r.animate_to(1.0, Spec::tween(520, 0, motion::emphasized_decelerate())).await;
+                        });
+                    }
+                    f()
+                },
             );
         },
     );
@@ -139,10 +178,12 @@ pub fn heart_button(ui: &mut Ui, liked: bool, size: f32, on_click: Rc<dyn Fn()>)
 /// Play/pause: a white circle, the icon popping as it swaps.
 #[track_caller]
 fn play_pause_button(ui: &mut Ui, playing: bool, on_click: Rc<dyn Fn()>) {
-    let m = pressable(ui, Modifier::new().size(40.0).tag(if playing { "Pause" } else { "Play" }), true, 0.9, move || on_click());
-    let m = m.draw_behind(|d| {
+    // Under the pointer the white circle swells a little.
+    let (hover, hover_mod) = hover_light(ui, true);
+    let m = pressable(ui, Modifier::new().size(40.0).tag(if playing { "Pause" } else { "Play" }).then(hover_mod), true, 0.9, move || on_click());
+    let m = m.draw_behind(move |d| {
         let (w, h) = d.size;
-        d.circle(colors::TEXT_PRIMARY, Point::new(w / 2.0, h / 2.0), w.min(h) / 2.0);
+        d.circle(colors::TEXT_PRIMARY, Point::new(w / 2.0, h / 2.0), w.min(h) / 2.0 * (1.0 + 0.07 * hover));
     });
     ui.boxed(m, Align::CENTER, |ui| {
         ui.animated_content(
@@ -158,7 +199,27 @@ fn play_pause_button(ui: &mut Ui, playing: bool, on_click: Rc<dyn Fn()>) {
     });
 }
 
-/// Where the song is, with the time on each side; click or drag to move through it. It's
+/// Previous or next: the arrow gives a small push the way it skips ([direction] -1 or 1), so the
+/// click reads as "moved on" before the new song's name arrives.
+#[track_caller]
+fn skip_button(ui: &mut Ui, icon: Icon, direction: f32, tag: &str, on_click: Rc<dyn Fn()>) {
+    let push: Rc<Anim> = ui.remember(|| Anim::new(0.0));
+    let p = push.clone();
+    let scale = ui.scale();
+    let m = Modifier::new().tag(tag).graphics_layer(move |l, _| l.translation_x = p.value() * scale);
+    let p = push.clone();
+    icon_circle_button(ui, IconButton::new(icon).size(38.0, 24.0).tint(colors::TEXT_SECONDARY), m, move || {
+        let p = p.clone();
+        rt::spawn(async move {
+            p.animate_to(5.0 * direction, Spec::tween(90, 0, motion::emphasized())).await;
+            p.animate_to(0.0, motion::release()).await;
+        });
+        on_click();
+    });
+}
+
+/// Where the song is, with the time on each side; click or drag to move through it (a click
+/// glides the fill there rather than jumping). It's
 /// painted again only when the fill would move by a whole pixel, and built again only when the
 /// time moves by a second: a few times a second at most, never every frame.
 #[track_caller]
@@ -169,6 +230,9 @@ fn seek_line(ui: &mut Ui, state: &PlayerState, on_seek: Rc<dyn Fn(i64)>) {
     let dragging = ui.state(|| None::<f32>);
     let hovered = ui.state(|| false);
     let hover_cell = ui.remember(|| Cell::new(false));
+    // How far the fill is still behind (or ahead of) where it's going, as a fraction: set by a
+    // click, eased away to nothing.
+    let glide: Rc<Anim> = ui.remember(|| Anim::new(0.0));
     let lift = ui.animate_float(if hovered.get() || dragging.get().is_some() { 1.0 } else { 0.0 }, motion::fade_in(140, 0));
 
     let key = (state.position_ms, state.position_at_ms, state.is_playing, state.duration_ms, width_state.get());
@@ -208,6 +272,7 @@ fn seek_line(ui: &mut Ui, state: &PlayerState, on_seek: Rc<dyn Fn(i64)>) {
         let drag = dragging.clone();
         let st = state.clone();
         let drag_draw = dragging.clone();
+        let (g, g_draw) = (glide.clone(), glide.clone());
         let n = now.clone();
         let st_draw = state.clone();
         let scale = ui.scale();
@@ -230,7 +295,14 @@ fn seek_line(ui: &mut Ui, state: &PlayerState, on_seek: Rc<dyn Fn(i64)>) {
                         if length <= 0 || width <= 0.0 {
                             return;
                         }
-                        drag.set(Some(fraction(e.position.x)));
+                        let to = fraction(e.position.x);
+                        let from = (st.position_at(rt::elapsed_ms()) as f32 / length as f32).clamp(0.0, 1.0) + g.value();
+                        g.snap_to(from - to);
+                        let g = g.clone();
+                        rt::spawn(async move {
+                            g.animate_to(0.0, Spec::spring_t(1.0, 700.0, 0.0005)).await;
+                        });
+                        drag.set(Some(to));
                         e.consume();
                     }
                     PointerKind::Move if drag.get().is_some() => {
@@ -257,7 +329,7 @@ fn seek_line(ui: &mut Ui, state: &PlayerState, on_seek: Rc<dyn Fn(i64)>) {
                     Some(f) => (f * duration as f32) as i64,
                     None => st_draw.position_at(n.get()),
                 };
-                let fraction = if duration > 0 { (shown as f32 / duration as f32).clamp(0.0, 1.0) } else { 0.0 };
+                let fraction = if duration > 0 { (shown as f32 / duration as f32 + g_draw.value()).clamp(0.0, 1.0) } else { 0.0 };
                 // Whole pixels only: the fill steps cleanly, in step with the redraws.
                 let filled = (w * fraction).floor();
                 if filled > 0.0 {

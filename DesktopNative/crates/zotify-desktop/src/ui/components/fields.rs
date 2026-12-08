@@ -25,11 +25,14 @@ pub fn search_field(ui: &mut Ui, state: &Rc<TextFieldState>, placeholder: &str, 
     let focused = state.is_focused();
     let empty = state.is_empty();
     let shape = Shape::CIRCLE;
-    // Focus lifts the pill a shade and lights its edge and icon, easing rather than switching.
-    let lit = ui.animate_float(if focused { 1.0 } else { 0.0 }, motion::fade_in(220, 0));
+    // Focus lifts the pill a shade and lights its edge and icon, easing rather than switching;
+    // the pointer over it does a little of the same, so it reads as the place to click.
+    let (hover, hover_mod) = super::buttons::hover_light(ui, !focused);
+    let lit = ui.animate_float(if focused { 1.0 } else { 0.0 }, motion::fade_in(220, 0)).max(0.35 * hover);
     let m = modifier
         .fill_max_width()
         .padding_h(SCREEN_GUTTER)
+        .then(hover_mod)
         .height(52.0)
         .clip(shape)
         .background(lerp(colors::SURFACE1, colors::SURFACE2, lit))

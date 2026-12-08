@@ -1,5 +1,6 @@
 //! Buttons (Buttons.kt): the white call-to-action pill, the dark glass pill, the shuffle toggle
-//! and round icon buttons, all with the springy press.
+//! and round icon buttons, all with the springy press. On the desktop each also answers the
+//! mouse: it lights softly while the pointer is over it, so a click lands where you meant.
 
 use std::rc::Rc;
 
@@ -10,12 +11,24 @@ use zui::paint::Shape;
 use zui::text::Overflow;
 use zui::transition::{Change, ContentTransform, SizeTransform};
 use zui::tree::{TextAlign, TextSpec};
-use zui::ui::{Ui, hash_key};
+use zui::ui::{State, Ui, hash_key};
 
 use super::accent::accent;
 use super::pressable::pressable;
 use crate::assets::Icon;
 use crate::ui::theme::{colors, motion, typography};
+
+/// Whether the pointer is over what [hover] (the modifier) is on, eased: 0 off, 1 over.
+/// Lights at once, lets go gently (as rows do).
+#[track_caller]
+pub fn hover_light(ui: &mut Ui, enabled: bool) -> (f32, Modifier) {
+    let hovered: State<bool> = ui.state(|| false);
+    let cell = ui.remember(|| std::cell::Cell::new(false));
+    let on = hovered.get() && enabled;
+    let light = ui.animate_float(if on { 1.0 } else { 0.0 }, if on { motion::fade_in(90, 0) } else { motion::fade_in(240, 0) });
+    let h = hovered.clone();
+    (light, Modifier::new().hoverable(&cell, move |v| h.set(v)))
+}
 
 /// The main call to action: a white pill with black text; a spinner while [loading].
 #[track_caller]
@@ -69,7 +82,11 @@ fn pill_button(
     on_click: impl Fn() + 'static,
 ) {
     let background = ui.animate_color(if enabled { container } else { container.mul_alpha(0.4) }, motion::fade_in(200, 0));
-    let m = pressable(ui, modifier.height(height), enabled && !loading, 0.97, on_click);
+    // Under the pointer the pill takes a little of its text's color: lighter when dark, a
+    // shade deeper when white.
+    let (hover, hover_mod) = hover_light(ui, enabled && !loading);
+    let background = lerp(background, content.with_alpha(background.alpha()), 0.08 * hover);
+    let m = pressable(ui, modifier.height(height).then(hover_mod), enabled && !loading, 0.97, on_click);
     let m = m.clip(Shape::CIRCLE).background(background).border(1.0, border, Shape::CIRCLE).padding_h(14.0);
     let target = (loading, text.to_string());
     ui.boxed(m, Align::CENTER, move |ui| {
@@ -142,8 +159,10 @@ impl IconButton {
 
 #[track_caller]
 pub fn icon_circle_button(ui: &mut Ui, b: IconButton, modifier: Modifier, on_click: impl Fn() + 'static) {
-    let m = pressable(ui, modifier.size(b.size), b.enabled, 0.86, on_click);
-    let m = m.clip(Shape::CIRCLE);
+    // A soft disc lights behind the icon under the pointer.
+    let (hover, hover_mod) = hover_light(ui, b.enabled);
+    let m = pressable(ui, modifier.size(b.size).then(hover_mod), b.enabled, 0.86, on_click);
+    let m = m.clip(Shape::CIRCLE).then_if(hover > 0.0, |m| m.background(Color::WHITE.with_alpha(0.08 * hover)));
     let tint = if b.enabled { b.tint } else { b.tint.mul_alpha(0.35) };
     ui.boxed(m, Align::CENTER, move |ui| {
         ui.icon(&b.icon.vector(), tint, Modifier::new().size(b.icon_size));

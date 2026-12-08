@@ -54,6 +54,10 @@ fn shelf_item_animation() -> ItemAnimation {
     ItemAnimation { fade_in: Some(motion::fade_in(360, 0)), placement: Some(motion::settle().with_threshold(1.0)), fade_out: Some(motion::fade_out(150)) }
 }
 
+fn tile_item_animation() -> ItemAnimation {
+    ItemAnimation { fade_in: Some(motion::fade_in(300, 0)), placement: Some(motion::settle().with_threshold(1.0)), fade_out: Some(motion::fade_out(140)) }
+}
+
 #[track_caller]
 pub fn home_screen(ui: &mut Ui, images: &Rc<Images>, vm: &Rc<HomeViewModel>, p: HomeProps) {
     let state = vm.state.get();
@@ -219,7 +223,10 @@ pub fn home_screen(ui: &mut Ui, images: &Rc<Images>, vm: &Rc<HomeViewModel>, p: 
                                 let (images, open, album) = (images.clone(), open.clone(), album.clone());
                                 row.item(&album.id.clone(), move |ui| {
                                     let (open, id) = (open.clone(), album.id.clone());
-                                    album_tile(ui, &images, &album, false, Modifier::new().width(168.0), move || open(id.clone()));
+                                    // A row that changes (e.g. something new played) eases into its new order.
+                                    album_tile(ui, &images, &album, false, Modifier::new().animate_item(tile_item_animation()).width(168.0), move || {
+                                        open(id.clone())
+                                    });
                                 });
                             }
                         });

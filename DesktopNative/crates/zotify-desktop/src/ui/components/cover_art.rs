@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use zotify_core::data::urls::{self, cover_size};
+use zui::anim::Anim;
 use zui::modifier::{Align, Modifier};
 use zui::paint::Shape;
 use zui::ui::Ui;
@@ -19,11 +20,13 @@ pub struct CoverOptions {
     pub pixel_size: u32,
     pub placeholder: Icon,
     pub version: Option<String>,
+    /// The picture's scale inside its frame (read while drawing): a tile's hover.
+    pub zoom: Option<Rc<Anim>>,
 }
 
 impl CoverOptions {
     pub fn new(size: f32) -> CoverOptions {
-        CoverOptions { size: Some(size), corner: 8.0, pixel_size: cover_size::SMALL, placeholder: Icon::MusicNote, version: None }
+        CoverOptions { size: Some(size), corner: 8.0, pixel_size: cover_size::SMALL, placeholder: Icon::MusicNote, version: None, zoom: None }
     }
     pub fn by_modifier() -> CoverOptions {
         CoverOptions { size: None, ..CoverOptions::new(0.0) }
@@ -44,6 +47,10 @@ impl CoverOptions {
         self.version = v;
         self
     }
+    pub fn zoom(mut self, zoom: Rc<Anim>) -> Self {
+        self.zoom = Some(zoom);
+        self
+    }
 }
 
 #[track_caller]
@@ -59,7 +66,18 @@ pub fn cover_art(ui: &mut Ui, images: &Rc<Images>, cover_art_id: Option<&str>, o
         ui.icon(&options.placeholder.vector(), colors::TEXT_TERTIARY, Modifier::new().fill_max_width_fraction(0.42));
         if let Some(id) = &id {
             let url = urls::cover_art(id, options.pixel_size, options.version.as_deref());
-            async_image(ui, &images, Some(&url), Modifier::new().fill_max_size());
+            let m = match &options.zoom {
+                Some(zoom) => {
+                    let zoom = zoom.clone();
+                    Modifier::new().fill_max_size().graphics_layer(move |l, _| {
+                        let s = zoom.value();
+                        l.scale_x = s;
+                        l.scale_y = s;
+                    })
+                }
+                None => Modifier::new().fill_max_size(),
+            };
+            async_image(ui, &images, Some(&url), m);
         }
         ui.leaf(Modifier::new().fill_max_size().border(0.5, colors::HAIRLINE, shape));
     });

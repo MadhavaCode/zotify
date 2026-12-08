@@ -17,8 +17,7 @@ use crate::assets::Icon;
 use crate::ui::components::accent::accent;
 use crate::ui::components::chrome::{SCREEN_GUTTER, ambient_glow, compact_top_bar, large_title};
 use crate::ui::components::fields::search_field;
-use crate::ui::components::pressable::pressable;
-use crate::ui::components::rows::{MediaRowOptions, album_tile, filter_pill, genre_card, media_row, song_count};
+use crate::ui::components::rows::{MediaRowOptions, album_tile, filter_pill, genre_card, media_row, row_surface, song_count};
 use crate::ui::components::state_views::{error_view, grid_skeletons, loading_more, message_view, song_row_skeletons};
 use crate::ui::home::screen::status_bar_scrim;
 use crate::ui::images::Images;
@@ -382,7 +381,7 @@ fn subtitle_for(vm: &LibraryViewModel, section: LibrarySection, artist_query: &s
 /// "New playlist", at the top of your playlists.
 #[track_caller]
 fn new_playlist_row(ui: &mut Ui, on_click: Rc<dyn Fn()>) {
-    let m = pressable(ui, Modifier::new().fill_max_width().padding_h(8.0), true, 0.985, move || on_click()).padding_hv(16.0, 10.0);
+    let m = row_surface(ui, Modifier::new(), move || on_click());
     ui.row(m, Arrangement::Start, Align::CENTER, |ui| {
         let shape = Shape::rounded(8.0);
         ui.boxed(Modifier::new().size(60.0).clip(shape).background(colors::SURFACE2).border(1.0, colors::HAIRLINE, shape), Align::CENTER, |ui| {
@@ -397,7 +396,7 @@ fn new_playlist_row(ui: &mut Ui, on_click: Rc<dyn Fn()>) {
 #[track_caller]
 fn liked_songs_row(ui: &mut Ui, count: i32, on_click: Rc<dyn Fn()>) {
     let accent = accent(ui);
-    let m = pressable(ui, Modifier::new().fill_max_width().padding_h(8.0), true, 0.985, move || on_click()).padding_hv(16.0, 10.0);
+    let m = row_surface(ui, Modifier::new(), move || on_click());
     ui.row(m, Arrangement::Start, Align::CENTER, |ui| {
         let art =
             Modifier::new().size(60.0).clip(Shape::rounded(8.0)).background_brush(Brush::linear(vec![accent, lerp(accent, Color::BLACK, 0.55)]), Shape::Rect);

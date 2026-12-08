@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use zui::Color;
 use zui::anim::Spec;
+use zui::color::lerp;
 use zui::geom::Constraints;
 use zui::input::PointerKind;
 use zui::modifier::{Align, Arrangement, Modifier};
@@ -14,6 +15,7 @@ use zui::ui::Ui;
 
 use crate::assets::Icon;
 use crate::ui::back::back_handler;
+use crate::ui::components::buttons::hover_light;
 use crate::ui::components::pointer::remember_anchor;
 use crate::ui::components::pressable::pressable;
 use crate::ui::theme::{colors, motion, typography};
@@ -37,9 +39,15 @@ pub fn account_button(ui: &mut Ui, username: &str, server: &str, on_sign_out: Rc
     let anchor = remember_anchor(ui);
 
     let m = menu_open.clone();
-    let avatar = anchor.modifier(Modifier::new().size(AVATAR));
-    let avatar =
-        pressable(ui, avatar, true, 0.9, move || m.set(true)).clip(Shape::CIRCLE).background(colors::SURFACE2).border(1.0, colors::HAIRLINE, Shape::CIRCLE);
+    // Under the pointer (or while its menu is open) the circle lifts a shade and its edge lights.
+    let (hover, hover_mod) = hover_light(ui, true);
+    let lit = hover.max(ui.animate_float(if menu_open.get() { 1.0 } else { 0.0 }, motion::fade_in(160, 0)));
+    let avatar = anchor.modifier(Modifier::new().size(AVATAR)).then(hover_mod);
+    let avatar = pressable(ui, avatar, true, 0.9, move || m.set(true)).clip(Shape::CIRCLE).background(lerp(colors::SURFACE2, colors::SURFACE3, lit)).border(
+        1.0,
+        lerp(colors::HAIRLINE, colors::TEXT_PRIMARY.with_alpha(0.3), lit),
+        Shape::CIRCLE,
+    );
     let initial = username.chars().next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_else(|| "?".to_string());
     ui.boxed(avatar, Align::CENTER, |ui| {
         ui.text(initial, typography::LABEL_LARGE, colors::TEXT_PRIMARY, Modifier::new());

@@ -2,10 +2,13 @@
 //! playlists (the one playing glows in the accent), with New playlist. On a narrow window it's a
 //! rail of icons and covers.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use zotify_core::data::models::Playlist;
+use zrt::rt;
 use zui::Color;
+use zui::anim::Anim;
 use zui::color::lerp;
 use zui::geom::{Point, Rect};
 use zui::lazy::LazyState;
@@ -156,15 +159,36 @@ fn hover_row(ui: &mut Ui, m: Modifier, on_click: impl Fn() + 'static) -> Modifie
     pressable(ui, m, true, 0.98, on_click).clip(Shape::rounded(10.0)).background(light)
 }
 
-/// Home or Library: an icon that fills in when it's the page you're on.
+/// Home or Library: an icon that fills in, with a little squash-and-spring pop, when it becomes
+/// the page you're on.
 #[track_caller]
 fn nav_item(ui: &mut Ui, compact: bool, text: &str, icon: Icon, selected_icon: Icon, selected: bool, on_click: impl Fn() + 'static) {
     let lit = ui.animate_float(if selected { 1.0 } else { 0.0 }, motion::fade_in(180, 0));
+    let pop: Rc<Anim> = ui.remember(|| Anim::new(1.0));
+    let was: Rc<Cell<bool>> = ui.remember(|| Cell::new(selected));
+    if was.get() != selected {
+        was.set(selected);
+        if selected {
+            let p = pop.clone();
+            ui.side_effect(move || {
+                p.snap_to(0.78);
+                rt::spawn(async move {
+                    p.animate_to(1.0, motion::pop()).await;
+                });
+            });
+        }
+    }
     let color = lerp(colors::TEXT_SECONDARY, colors::TEXT_PRIMARY, lit);
     let m = hover_row(ui, Modifier::new().fill_max_width().padding_h(12.0), on_click).padding_hv(if compact { 0.0 } else { 12.0 }, 10.0);
     ui.row(m, if compact { Arrangement::Center } else { Arrangement::Start }, Align::CENTER, |ui| {
         // contentDescription = text: the label of the icon-only (compact) item too.
-        ui.icon(&(if selected { selected_icon } else { icon }).vector(), color, Modifier::new().size(24.0).tag(text));
+        let p = pop.clone();
+        let squash = Modifier::new().graphics_layer(move |l, _| {
+            let s = p.value();
+            l.scale_x = s;
+            l.scale_y = s;
+        });
+        ui.icon(&(if selected { selected_icon } else { icon }).vector(), color, squash.size(24.0).tag(text));
         if !compact {
             ui.spacer(Modifier::new().width(16.0));
             ui.text(text, typography::TITLE_SMALL, color, Modifier::new());
