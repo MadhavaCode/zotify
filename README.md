@@ -11,6 +11,7 @@ what you're listening to between your phone and your laptop as you go.
 ![Android](https://img.shields.io/badge/Android-12%2B-3DDC84?style=flat-square&logo=android&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-desktop-FCC624?style=flat-square&logo=linux&logoColor=black)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.5-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-desktop-B7410E?style=flat-square&logo=rust&logoColor=white)
 ![Compose](https://img.shields.io/badge/Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
 ![Subsonic](https://img.shields.io/badge/API-OpenSubsonic-1DB954?style=flat-square)
 
@@ -18,15 +19,16 @@ what you're listening to between your phone and your laptop as you go.
 
 ---
 
-## Two apps
+## The apps
 
 | | |
 |---|---|
 | 📱 **[AndroidApp/](AndroidApp/)** | The phone app: Jetpack Compose + Media3. Home shelves, library, player card with Up next, offline downloads, a home-screen widget. See its [README](AndroidApp/README.md). |
-| 💻 **[DesktopApp/](DesktopApp/)** | The laptop app: Compose Desktop + libmpv, with media keys over MPRIS. The same look in a desktop layout, built to start fast and sit near 0 % CPU. See its [README](DesktopApp/README.md). |
+| 💻 **[DesktopNative/](DesktopNative/)** | The laptop app, in Rust: the same look in a desktop layout, drawn by a small Compose-like engine, with libmpv audio and media keys over MPRIS. One small binary, no runtime. See its [README](DesktopNative/README.md). |
+| 🗂️ **[DesktopApp/](DesktopApp/)** | The first laptop app, in Compose Desktop. The Rust app was ported from it screen by screen and replaced it; it stays as the reference, and its tests drive both. See its [README](DesktopApp/README.md). |
 
-They're separate Gradle projects; the desktop app's code started as a copy of the phone's, with
-the same packages and file names, so the two are easy to compare.
+The desktop code started as a copy of the phone's, with the same names, so the apps are easy to
+compare side by side.
 
 ## Shared playback
 
@@ -43,7 +45,9 @@ second. Likes and playlist changes show up on the other device straight away too
   next / previous / Up next edits happen on the playing device.
 
 `DesktopApp/src/test/.../SyncTest.kt` runs two simulated devices against a real server and link
-through 120+ checks: takeover, simultaneous edits, restarts, killed apps, dropped links.
+through 121 checks: takeover, simultaneous edits, restarts, killed apps, dropped links. Either
+side can be the Kotlin code or the Rust code, so the two implementations are checked against
+each other.
 
 ## Notes
 

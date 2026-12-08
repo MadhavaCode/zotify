@@ -25,7 +25,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -45,15 +54,87 @@ fun main() {
 
 private fun elapsed() = System.nanoTime() / 1_000_000
 
-/** A pretend device: a queue and a position, with the same rules as the apps. */
-class FakeDevice(
-    val label: String,
+/** What a pretend device shows: everything two devices must agree on, and more. */
+data class Look(
+    val currentId: String?,
+    val current: Int,
+    val upNext: List<String>,
+    val history: List<String>,
+    val shuffle: Boolean,
+    val source: JsonElement,
+    val playing: Boolean,
+    val position: Long,
+    val loads: Int,
+    val live: Boolean,
+    val otherPlays: Boolean,
+)
+
+/** A library change heard from another device. */
+data class Heard(val likes: Boolean, val playlists: Boolean, val song: String?, val liked: Boolean)
+
+private val songListJson = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+
+/**
+ * A pretend device, in Kotlin ([LocalDevice]) or Rust ([RemoteDevice], the desktop app's
+ * QueueSync in a process of its own). Called on the main thread.
+ */
+abstract class FakeDevice(val label: String) {
+    abstract fun look(): Look
+    abstract fun itemList(): List<Song>
+    abstract fun start()
+    abstract fun setWatched(watched: Boolean)
+    abstract fun pull()
+    abstract fun reset()
+    abstract fun libraryChanged(likes: Boolean = false, playlists: Boolean = false, song: String? = null, liked: Boolean = false)
+    abstract fun hear(on: Boolean)
+    abstract fun heard(): List<Heard>
+    abstract fun clearHeard()
+    abstract fun playList(songs: List<Song>, index: Int, shuffle: Boolean = false)
+    abstract fun restoreQueue(songs: List<Song>, index: Int, positionMs: Long, historySongs: List<Song> = emptyList())
+    abstract fun launchPlay()
+    abstract fun pause()
+    abstract fun next()
+    abstract fun seek(ms: Long)
+    abstract fun moveUpNext(from: Int, to: Int)
+    abstract fun removeUpNext(position: Int)
+    abstract fun turnShuffle(on: Boolean)
+    abstract fun linkClose()
+    abstract fun disconnectAll()
+    /** Gone with no goodbye (killed): the link closes, nothing more is sent or saved. */
+    abstract fun kill()
+    abstract suspend fun close()
+
+    val isPlaying: Boolean get() = look().playing
+    val loadCount: Int get() = look().loads
+    fun position(): Long = look().position
+    fun currentId(): String? = look().currentId
+    fun currentIndex(): Int = look().current
+    fun upNextFull(): List<String> = look().upNext
+    fun linkLive(): Boolean = look().live
+    fun otherDevicePlays(): Boolean = look().otherPlays
+
+    fun view(): String {
+        val l = look()
+        return buildString {
+            append("song=").append(l.currentId)
+            append(" next=").append(l.upNext.take(6).joinToString(",") { it.take(5) })
+            append("…(").append(l.upNext.size).append(")")
+            append(" hist=").append(l.history.takeLast(4).joinToString(",") { it.take(5) }).append("(").append(l.history.size).append(")")
+            append(" shuffle=").append(l.shuffle)
+            append(" source=").append(l.source)
+        }
+    }
+}
+
+/** The Kotlin pretend device: a queue and a position, with the same rules as the apps. */
+class LocalDevice(
+    label: String,
     clientName: String,
     listens: Boolean,
     dir: File,
     repository: MusicRepository,
     credentials: () -> Credentials?,
-) : QueueSyncHost {
+) : FakeDevice(label), QueueSyncHost {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val sync = QueueSync(repository, clientName, dir, scope, credentials, listens) { println("    [$label] $it") }
 
@@ -76,43 +157,72 @@ class FakeDevice(
         sync.host = this
     }
 
-    fun position(): Long = posBase + if (playing) elapsed() - posAt else 0L
+    private fun localPosition(): Long = posBase + if (playing) elapsed() - posAt else 0L
 
     private fun setPosition(ms: Long) {
         posBase = ms
         posAt = elapsed()
     }
 
-    fun currentId(): String? = items.getOrNull(current)?.id
+    private fun localCurrentId(): String? = items.getOrNull(current)?.id
 
     private fun playOrder(): IntArray = if (shuffle) order else IntArray(items.size) { it }
 
-    fun upNextIds(): List<String> {
+    private fun upNextIds(): List<String> {
         val playOrder = playOrder()
         val at = playOrder.indexOf(current)
         if (at < 0) return emptyList()
         return (at + 1 until playOrder.size).map { items[playOrder[it]].id }
     }
 
-    /** Everything two devices must agree on. */
-    fun view(): String = buildString {
-        append("song=").append(currentId())
-        append(" next=").append(upNextIds().take(6).joinToString(",") { it.take(5) })
-        append("…(").append(upNextIds().size).append(")")
-        append(" hist=").append(history.takeLast(4).joinToString(",") { it.id.take(5) }).append("(").append(history.size).append(")")
-        append(" shuffle=").append(shuffle)
-        append(" source=").append(source)
-    }
+    private val heardChanges = java.util.concurrent.CopyOnWriteArrayList<Heard>()
 
-    fun upNextFull(): List<String> = upNextIds()
+    override fun look() = Look(
+        currentId = localCurrentId(),
+        current = current,
+        upNext = upNextIds(),
+        history = history.map { it.id },
+        shuffle = shuffle,
+        source = songListJson.encodeToJsonElement(QueueSource.serializer(), source),
+        playing = playing,
+        position = posBase + if (playing) elapsed() - posAt else 0L,
+        loads = loads,
+        live = link().live,
+        otherPlays = sync.otherDevicePlays(),
+    )
+
+    override fun itemList(): List<Song> = ArrayList(items)
+    override fun setWatched(watched: Boolean) = sync.setWatched(watched)
+    override fun pull() = sync.pull()
+    override fun reset() = sync.reset()
+    override fun libraryChanged(likes: Boolean, playlists: Boolean, song: String?, liked: Boolean) =
+        sync.libraryChanged(likes = likes, playlists = playlists, song = song, liked = liked)
+    override fun hear(on: Boolean) {
+        sync.onLibraryChanged = if (on) { change -> heardChanges += Heard(change.likes, change.playlists, change.song, change.liked) } else null
+    }
+    override fun heard(): List<Heard> = ArrayList(heardChanges)
+    override fun clearHeard() = heardChanges.clear()
+    override fun launchPlay() {
+        scope.launch { play() }
+    }
+    private fun link(): com.madhava.zotify.playback.DeviceLink {
+        val field = QueueSync::class.java.getDeclaredField("link").apply { isAccessible = true }
+        return field.get(sync) as com.madhava.zotify.playback.DeviceLink
+    }
+    override fun linkClose() = link().close()
+    override fun disconnectAll() = link().disconnectAll()
+    override fun kill() {
+        link().close()
+        scope.cancel()
+    }
 
     // What you do on the device
 
-    fun start() {
+    override fun start() {
         sync.start()
     }
 
-    fun playList(songs: List<Song>, index: Int, shuffle: Boolean = false) {
+    override fun playList(songs: List<Song>, index: Int, shuffle: Boolean) {
         items = ArrayList(songs)
         current = index
         this.shuffle = shuffle
@@ -126,7 +236,7 @@ class FakeDevice(
     }
 
     /** Loads a queue as if restored from disk at start (paused). */
-    fun restoreQueue(songs: List<Song>, index: Int, positionMs: Long, historySongs: List<Song> = emptyList()) {
+    override fun restoreQueue(songs: List<Song>, index: Int, positionMs: Long, historySongs: List<Song>) {
         items = ArrayList(songs)
         current = index
         shuffle = false
@@ -141,21 +251,21 @@ class FakeDevice(
     suspend fun play() {
         sync.beforePlay()
         if (current < 0) return
-        val at = position()
+        val at = localPosition()
         playing = true
         setPosition(at)
         loads++
         sync.changed()
     }
 
-    fun pause() {
-        setPosition(position())
+    override fun pause() {
+        setPosition(localPosition())
         playing = false
         sync.changed()
     }
 
     /** Next in play order (keeps playing or paused as it was, like the phone's next). */
-    fun next() {
+    override fun next() {
         val playOrder = playOrder()
         val at = playOrder.indexOf(current)
         val to = playOrder[(at + 1) % playOrder.size]
@@ -167,13 +277,13 @@ class FakeDevice(
         sync.changed()
     }
 
-    fun seek(ms: Long) {
+    override fun seek(ms: Long) {
         setPosition(ms)
         sync.changed(seek = true)
     }
 
     /** Moves Up next's [from] to [to] (positions in Up next, kept in range). */
-    fun moveUpNext(from: Int, to: Int) {
+    override fun moveUpNext(from: Int, to: Int) {
         val size = upNextIds().size
         if (size < 2) return
         val a = from.coerceIn(0, size - 1)
@@ -196,7 +306,7 @@ class FakeDevice(
         sync.changed()
     }
 
-    fun removeUpNext(position: Int) {
+    override fun removeUpNext(position: Int) {
         val places = upNextPlaces()
         if (places.isEmpty()) return
         val index = places[position.coerceIn(0, places.size - 1)]
@@ -213,7 +323,7 @@ class FakeDevice(
         return (at + 1 until playOrder.size).map { playOrder[it] }
     }
 
-    fun turnShuffle(on: Boolean) {
+    override fun turnShuffle(on: Boolean) {
         shuffle = on
         order = if (on) SecureShuffleOrder.create(items.size, current) else IntArray(0)
         sync.changed()
@@ -230,7 +340,7 @@ class FakeDevice(
             playOrder = if (shuffle) order.copyOf() else null,
             shuffle = shuffle,
             source = source,
-            positionMs = position(),
+            positionMs = localPosition(),
             playing = playing,
         )
     }
@@ -241,7 +351,7 @@ class FakeDevice(
         if (remote.items.isEmpty()) return false
         if (!keepPlaying && playing) return false
         val target = remote.items[remote.currentIndex]
-        val sameSong = currentId() == target.id
+        val sameSong = localCurrentId() == target.id
         items = ArrayList(remote.items)
         current = remote.currentIndex
         shuffle = remote.shuffle
@@ -252,7 +362,7 @@ class FakeDevice(
         val position = remote.positionMs
         if (!keepPlaying) {
             playing = false
-            setPosition(position ?: position())
+            setPosition(position ?: localPosition())
         } else if (!sameSong) {
             setPosition(position ?: 0L)
             loads++
@@ -269,14 +379,112 @@ class FakeDevice(
 
     override fun pauseForOtherDevice() {
         if (!playing) return
-        setPosition(position())
+        setPosition(localPosition())
         playing = false
         pausedForOther++
     }
 
-    suspend fun close() {
+    override suspend fun close() {
         sync.finish(3_000)
         scope.cancel()
+    }
+}
+
+/**
+ * A Rust pretend device: DesktopNative's sync_device example in a process of its own (the
+ * desktop app's QueueSync and link), driven over stdin, one JSON answer per command.
+ */
+class RemoteDevice(
+    label: String,
+    clientName: String,
+    listens: Boolean,
+    dir: File,
+    wrongPassword: Boolean = false,
+    noServer: Boolean = false,
+) : FakeDevice(label) {
+    private val process: Process
+    private val input: java.io.BufferedWriter
+    private val output: java.io.BufferedReader
+
+    init {
+        val binary = System.getenv("ZOTIFY_SYNC_DEVICE") ?: error("ZOTIFY_SYNC_DEVICE: path of DesktopNative's sync_device")
+        val command = mutableListOf(binary, label, clientName, if (listens) "listen" else "dial", dir.absolutePath)
+        if (wrongPassword) command += "--wrong-password"
+        if (noServer) command += "--no-server"
+        process = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        input = process.outputStream.bufferedWriter()
+        output = process.inputStream.bufferedReader()
+        val ready = output.readLine() ?: error("$label: the Rust device didn't start")
+        check(ready.contains("ready")) { "$label: $ready" }
+    }
+
+    @Synchronized
+    private fun ask(vararg fields: String): JsonElement {
+        input.write(fields.joinToString("\t"))
+        input.write("\n")
+        input.flush()
+        val line = output.readLine() ?: error("$label: the Rust device ended")
+        return Json.parseToJsonElement(line)
+    }
+
+    private fun songs(list: List<Song>) = songListJson.encodeToString(ListSerializer(Song.serializer()), list)
+
+    override fun look(): Look {
+        val o = ask("state").jsonObject
+        return Look(
+            currentId = o["currentId"]?.jsonPrimitive?.contentOrNull,
+            current = o["current"]!!.jsonPrimitive.int,
+            upNext = o["upNext"]!!.jsonArray.map { it.jsonPrimitive.content },
+            history = o["history"]!!.jsonArray.map { it.jsonPrimitive.content },
+            shuffle = o["shuffle"]!!.jsonPrimitive.boolean,
+            source = o["source"]!!,
+            playing = o["playing"]!!.jsonPrimitive.boolean,
+            position = o["position"]!!.jsonPrimitive.long,
+            loads = o["loads"]!!.jsonPrimitive.int,
+            live = o["live"]!!.jsonPrimitive.boolean,
+            otherPlays = o["otherPlays"]!!.jsonPrimitive.boolean,
+        )
+    }
+
+    override fun itemList(): List<Song> = songListJson.decodeFromJsonElement(ListSerializer(Song.serializer()), ask("items"))
+    override fun start() { ask("start") }
+    override fun setWatched(watched: Boolean) { ask("watched", watched.toString()) }
+    override fun pull() { ask("pull") }
+    override fun reset() { ask("reset") }
+    override fun libraryChanged(likes: Boolean, playlists: Boolean, song: String?, liked: Boolean) {
+        ask("library", likes.toString(), playlists.toString(), song ?: "-", liked.toString())
+    }
+    override fun hear(on: Boolean) { ask("listen", on.toString()) }
+    override fun heard(): List<Heard> = ask("heard").jsonArray.map {
+        val o = it.jsonObject
+        Heard(o["likes"]!!.jsonPrimitive.boolean, o["playlists"]!!.jsonPrimitive.boolean, o["song"]?.jsonPrimitive?.contentOrNull, o["liked"]!!.jsonPrimitive.boolean)
+    }
+    override fun clearHeard() { ask("clearheard") }
+    override fun playList(songs: List<Song>, index: Int, shuffle: Boolean) { ask("list", songs(songs), index.toString(), shuffle.toString()) }
+    override fun restoreQueue(songs: List<Song>, index: Int, positionMs: Long, historySongs: List<Song>) {
+        ask("restore", songs(songs), index.toString(), positionMs.toString(), songs(historySongs))
+    }
+    override fun launchPlay() { ask("play") }
+    override fun pause() { ask("pause") }
+    override fun next() { ask("next") }
+    override fun seek(ms: Long) { ask("seek", ms.toString()) }
+    override fun moveUpNext(from: Int, to: Int) { ask("move", from.toString(), to.toString()) }
+    override fun removeUpNext(position: Int) { ask("remove", position.toString()) }
+    override fun turnShuffle(on: Boolean) { ask("shuffle", on.toString()) }
+    override fun linkClose() { ask("linkclose") }
+    override fun disconnectAll() { ask("disconnectall") }
+    override fun kill() {
+        ask("kill")
+        process.waitFor(5, TimeUnit.SECONDS)
+        process.destroyForcibly()
+    }
+    override suspend fun close() {
+        withContext(Dispatchers.IO) {
+            ask("close")
+            input.close()
+            process.waitFor(5, TimeUnit.SECONDS)
+            process.destroyForcibly()
+        }
     }
 }
 
@@ -310,8 +518,31 @@ class SyncTest {
 
     private fun dir(name: String) = File(root, name).also { it.mkdirs() }
 
-    private fun laptop(dir: File = dir("laptop")) = FakeDevice("laptop", "zotify-linux", true, dir, repository, credentials)
-    private fun phone(dir: File = dir("phone")) = FakeDevice("phone", "zotify", false, dir, repository, credentials)
+    /** Which implementation plays each part: ZOTIFY_SYNCTEST_LAPTOP / _PHONE = kotlin (default) or rust. */
+    private val laptopKind = System.getenv("ZOTIFY_SYNCTEST_LAPTOP") ?: "kotlin"
+    private val phoneKind = System.getenv("ZOTIFY_SYNCTEST_PHONE") ?: "kotlin"
+
+    private fun device(
+        kind: String,
+        label: String,
+        clientName: String,
+        listens: Boolean,
+        dir: File,
+        wrongPassword: Boolean = false,
+        noServer: Boolean = false,
+    ): FakeDevice = if (kind == "rust") {
+        RemoteDevice(label, clientName, listens, dir, wrongPassword, noServer)
+    } else {
+        val creds: () -> Credentials? = if (wrongPassword) {
+            { session.currentCredentials()?.copy(password = "not-the-password") }
+        } else {
+            credentials
+        }
+        LocalDevice(label, clientName, listens, dir, if (noServer) brokenRepository() else repository, creds)
+    }
+
+    private fun laptop(dir: File = dir("laptop")) = device(laptopKind, "laptop", "zotify-linux", true, dir)
+    private fun phone(dir: File = dir("phone")) = device(phoneKind, "phone", "zotify", false, dir)
 
     private suspend fun <T> main(block: suspend () -> T): T = withContext(Dispatchers.Main) { block() }
 
@@ -336,8 +567,9 @@ class SyncTest {
     }
 
     private suspend fun sameView(a: FakeDevice, b: FakeDevice): Boolean = main {
-        a.currentId() == b.currentId() && a.upNextFull() == b.upNextFull() &&
-            a.history.map { it.id } == b.history.map { it.id } && a.shuffle == b.shuffle && a.source == b.source
+        val x = a.look()
+        val y = b.look()
+        x.currentId == y.currentId && x.upNext == y.upNext && x.history == y.history && x.shuffle == y.shuffle && x.source == y.source
     }
 
     private suspend fun expectSame(name: String, a: FakeDevice, b: FakeDevice, timeoutMs: Long = 8_000, latencyKey: String? = null) {
@@ -368,14 +600,15 @@ class SyncTest {
         val listC = library.subList(45, 60)
 
         // 1. A fresh pair: the laptop has a queue, the phone nothing; they link and agree.
+        println("laptop: $laptopKind, phone: $phoneKind")
         println("\n1. Fresh start, linking")
         val laptop = laptop()
-        main { laptop.start(); laptop.sync.setWatched(true) }
+        main { laptop.start(); laptop.setWatched(true) }
         delay(1_500)
         main { laptop.playList(listA, 3); laptop.seek(42_000); laptop.pause() }
         delay(1_000)
         val phone = phone()
-        main { phone.start(); phone.sync.setWatched(true) }
+        main { phone.start(); phone.setWatched(true) }
         expectSame("phone takes the laptop's queue", laptop, phone, 10_000)
         expectPosition("phone at the laptop's position", phone, 42_000)
 
@@ -400,14 +633,14 @@ class SyncTest {
 
         // 3. Changes made on the phone go to the laptop, which keeps playing.
         println("\n3. Phone edits while the laptop plays")
-        val loadsBefore = main { laptop.loads }
+        val loadsBefore = main { laptop.loadCount }
         main { phone.moveUpNext(2, 0) }
         expectSame("phone reorder reaches the laptop", laptop, phone, 3_000, "link: phone reorder")
-        check("laptop kept playing, song not restarted", main { laptop.playing && laptop.loads == loadsBefore })
+        check("laptop kept playing, song not restarted", main { laptop.isPlaying && laptop.loadCount == loadsBefore })
         main { phone.next() }
         expectSame("phone next makes the laptop skip", laptop, phone, 3_000, "link: phone next")
-        check("laptop plays the new song", main { laptop.playing && laptop.loads == loadsBefore + 1 })
-        check("phone stays paused", main { !phone.playing })
+        check("laptop plays the new song", main { laptop.isPlaying && laptop.loadCount == loadsBefore + 1 })
+        check("phone stays paused", main { !phone.isPlaying })
         main { phone.seek(60_000) }
         delay(400)
         expectPosition("phone seek moves the laptop", laptop, 60_400, 900)
@@ -416,10 +649,10 @@ class SyncTest {
         println("\n4. Takeover")
         val t0 = elapsed()
         main { launchPlay(phone) }
-        val paused = waitFor(3_000) { !laptop.playing }
+        val paused = waitFor(3_000) { !laptop.isPlaying }
         check("laptop pauses when the phone plays${paused?.let { " (${elapsed() - t0} ms)" } ?: ""}", paused != null)
         paused?.let { latencies.getOrPut("link: takeover") { ArrayList() } += elapsed() - t0 }
-        check("phone plays", main { phone.playing })
+        check("phone plays", main { phone.isPlaying })
         expectSame("same queue after takeover", laptop, phone, 3_000)
         expectPosition("phone continued from the laptop's position", phone, main { laptop.position() }, 1_200)
         main { phone.next() }
@@ -428,7 +661,7 @@ class SyncTest {
         expectPosition("laptop follows the phone's position", laptop, main { phone.position() }, 1_200)
         val t1 = elapsed()
         main { launchPlay(laptop) }
-        val paused2 = waitFor(3_000) { !phone.playing }
+        val paused2 = waitFor(3_000) { !phone.isPlaying }
         check("phone pauses when the laptop plays${paused2?.let { " (${elapsed() - t1} ms)" } ?: ""}", paused2 != null)
         // Next on the follower plays the next song here, from its start (the apps' next plays).
         delay(2_000)
@@ -436,16 +669,16 @@ class SyncTest {
             phone.next()
             launchPlay(phone)
         }
-        val paused3 = waitFor(3_000) { !laptop.playing && phone.playing }
+        val paused3 = waitFor(3_000) { !laptop.isPlaying && phone.isPlaying }
         check("phone next+play takes over", paused3 != null)
         delay(300)
         expectPosition("the next song starts from the top, not where the laptop was", phone, 300, 400)
         expectSame("same queue", laptop, phone, 2_000)
         main { launchPlay(laptop) }
-        waitFor(3_000) { laptop.playing && !phone.playing }
+        waitFor(3_000) { laptop.isPlaying && !phone.isPlaying }
         main { laptop.pause() }
         delay(500)
-        check("both paused", main { !laptop.playing && !phone.playing })
+        check("both paused", main { !laptop.isPlaying && !phone.isPlaying })
         expectPosition("phone shows the laptop's paused position (exact)", phone, main { laptop.position() }, 30)
 
         // 5. Both paused: edits either way.
@@ -482,26 +715,26 @@ class SyncTest {
 
         // 7. Phone app closed (not watched, not playing): no link; it catches up when opened.
         println("\n7. Phone in the background, then opened")
-        main { phone.sync.setWatched(false) }
+        main { phone.setWatched(false) }
         val down = waitFor(5_000) { !phoneLinked(phone) }
         check("link closes when the phone isn't open or playing", down != null)
         main { laptop.playList(listC, 2); }
         main { laptop.next() }
         delay(1_500)
         val t2 = elapsed()
-        main { phone.sync.setWatched(true); phone.sync.pull() }
+        main { phone.setWatched(true); phone.pull() }
         expectSame("phone catches up when opened", laptop, phone, 5_000, "open: catch up")
         check("phone relinks", waitForLink(phone))
         println("    (opened → in step: ${elapsed() - t2} ms)")
         // Opened a while after the laptop's last change, while it plays: the phone must be where
         // the laptop is now, not where it was at that change.
         main { launchPlay(laptop) }
-        waitFor(3_000) { laptop.playing }
+        waitFor(3_000) { laptop.isPlaying }
         delay(500)
-        main { phone.sync.setWatched(false) }
+        main { phone.setWatched(false) }
         waitFor(5_000) { !phoneLinked(phone) }
         delay(4_000)
-        main { phone.sync.setWatched(true); phone.sync.pull() }
+        main { phone.setWatched(true); phone.pull() }
         delay(1_000)
         expectPosition("opened later: at the laptop's position now (to a 1 s tick)", phone, main { laptop.position() }, 1_100)
         delay(1_500)
@@ -511,9 +744,8 @@ class SyncTest {
 
         // 8. A device that can't link (here: a wrong link key) hears of changes through the server.
         println("\n8. No link: through the server")
-        val wrongKey = { session.currentCredentials()?.copy(password = "not-the-password") }
-        val unlinked = FakeDevice("unlinked", "zotify-test", false, dir("unlinked"), repository, wrongKey)
-        main { unlinked.start(); unlinked.sync.setWatched(true) }
+        val unlinked = device(phoneKind, "unlinked", "zotify-test", false, dir("unlinked"), wrongPassword = true)
+        main { unlinked.start(); unlinked.setWatched(true) }
         expectSame("unlinked device takes the queue", laptop, unlinked, 8_000)
         delay(2_000)
         check("it never links", !phoneLinked(unlinked))
@@ -521,20 +753,20 @@ class SyncTest {
             main { laptop.next() }
             expectSame("laptop next reaches it through the server ($i)", laptop, unlinked, 6_000, "server: next")
         }
-        main { unlinked.sync.setWatched(false) }
+        main { unlinked.setWatched(false) }
         unlinked.close()
 
         // 9. The core bug: a device that restarts with an old queue must not overwrite newer state.
         println("\n9. Restart with an old saved queue")
         main { laptop.pause() }
         delay(500)
-        main { phone.sync.setWatched(false) }
+        main { phone.setWatched(false) }
         phone.close()
         main { laptop.playList(listA, 5); laptop.next(); laptop.pause() }
         delay(1_500)
         val phone2 = phone(dir("phone"))
         main { phone2.restoreQueue(listB, 1, 5_000) } // what it had saved before
-        main { phone2.start(); phone2.sync.setWatched(true) }
+        main { phone2.start(); phone2.setWatched(true) }
         expectSame("restarted phone takes the newer queue", laptop, phone2, 6_000)
         delay(2_000)
         expectSame("laptop wasn't overwritten by the old one", laptop, phone2, 1_000)
@@ -542,37 +774,37 @@ class SyncTest {
 
         println("\n9b. Closed right after a change, before its queue was saved")
         val phoneB = phone(dir("phoneB"))
-        main { phoneB.start(); phoneB.sync.setWatched(true) }
+        main { phoneB.start(); phoneB.setWatched(true) }
         expectSame("in step", laptop, phoneB, 6_000)
-        val savedItems = main { ArrayList(phoneB.items) }
-        val savedCurrent = main { phoneB.current }
+        val savedItems = main { phoneB.itemList() }
+        val savedCurrent = main { phoneB.currentIndex() }
         main { phoneB.moveUpNext(0, 3); phoneB.next() }
         expectSame("its change reaches the laptop", laptop, phoneB, 3_000)
         delay(2_500)
-        main { linkOf(phoneB).close(); phoneB.scope.cancel() }
+        main { phoneB.kill() }
         val phoneB2 = phone(dir("phoneB"))
         main { phoneB2.restoreQueue(savedItems, savedCurrent, 0) } // the queue file from before the change
-        main { phoneB2.start(); phoneB2.sync.setWatched(true) }
+        main { phoneB2.start(); phoneB2.setWatched(true) }
         expectSame("restarted: back on the shared queue, not its stale save", laptop, phoneB2, 6_000)
         delay(1_500)
         expectSame("and the laptop kept it", laptop, phoneB2, 1_000)
-        main { phoneB2.sync.setWatched(false) }
+        main { phoneB2.setWatched(false) }
         phoneB2.close()
 
         // 10. The laptop restarts while the phone plays.
         println("\n10. Laptop restarts while the phone plays")
         check("phone relinks after restart", waitForLink(phone2))
         main { launchPlay(phone2) }
-        waitFor(3_000) { phone2.playing }
+        waitFor(3_000) { phone2.isPlaying }
         laptop.close()
         delay(500)
         main { phone2.next() }
         delay(1_000)
         val laptop2 = laptop(dir("laptop"))
         main { laptop2.restoreQueue(listC, 0, 1_000) }
-        main { laptop2.start(); laptop2.sync.setWatched(true) }
+        main { laptop2.start(); laptop2.setWatched(true) }
         expectSame("restarted laptop takes the phone's queue", phone2, laptop2, 8_000)
-        check("phone still plays", main { phone2.playing })
+        check("phone still plays", main { phone2.isPlaying })
         check("phone relinks to the new laptop", waitForLink(phone2, 20_000))
         main { phone2.next() }
         expectSame("live again after the restart", phone2, laptop2, 3_000, "link: next")
@@ -585,7 +817,7 @@ class SyncTest {
         delay(300)
         expectPosition("laptop shows the phone's paused position", laptop2, stoppedAt, 400)
         main { launchPlay(laptop2) }
-        waitFor(2_000) { laptop2.playing }
+        waitFor(2_000) { laptop2.isPlaying }
         delay(1_500)
         val quitAt = main { laptop2.pause(); laptop2.position() }
         laptop2.close()
@@ -607,7 +839,7 @@ class SyncTest {
         // 12. A big queue (1,500 songs) goes across quickly.
         println("\n12. Big queue")
         val laptop3 = laptop(dir("laptop"))
-        main { laptop3.start(); laptop3.sync.setWatched(true) }
+        main { laptop3.start(); laptop3.setWatched(true) }
         waitForLink(phone2, 20_000)
         val big = (repository.randomSongs(500) + repository.randomSongs(500) + repository.randomSongs(500)).distinctBy { it.id }
         main { laptop3.playList(big, 0, shuffle = true); laptop3.pause() }
@@ -640,7 +872,7 @@ class SyncTest {
         checkServerMatches("server has it too", laptop3)
 
         println("\n16. Link drops mid-session")
-        linkOf(laptop3).disconnectAll()
+        laptop3.disconnectAll()
         main { laptop3.next() }
         expectSame("a change while the link is down still arrives", laptop3, phone2, 5_000)
         check("the link comes back", waitForLink(phone2, 10_000))
@@ -649,8 +881,8 @@ class SyncTest {
 
         println("\n17. Phone plays in a pocket (app closed), laptop follows")
         main { launchPlay(phone2) }
-        waitFor(3_000) { phone2.playing && !laptop3.playing }
-        main { phone2.sync.setWatched(false) }
+        waitFor(3_000) { phone2.isPlaying && !laptop3.isPlaying }
+        main { phone2.setWatched(false) }
         delay(1_500)
         check("link stays up while the phone plays", phoneLinked(phone2))
         main { phone2.next() }
@@ -659,11 +891,11 @@ class SyncTest {
         expectPosition("laptop follows the pocket phone's position", laptop3, main { phone2.position() }, 1_200)
         main { phone2.pause() }
         delay(500)
-        check("laptop shows paused", main { !laptop3.playing })
+        check("laptop shows paused", main { !laptop3.isPlaying })
         expectPosition("at the phone's paused position (exact)", laptop3, main { phone2.position() }, 30)
         val dropped = waitFor(5_000) { !phoneLinked(phone2) }
         check("link closes once the phone is paused and closed", dropped != null)
-        main { phone2.sync.setWatched(true) }
+        main { phone2.setWatched(true) }
         check("and relinks when opened", waitForLink(phone2))
 
         println("\n18. Play pressed on both at the same moment")
@@ -673,146 +905,145 @@ class SyncTest {
                 launchPlay(laptop3)
             }
             delay(2_500)
-            val playing = main { listOf(phone2.playing, laptop3.playing).count { it } }
-            check("round ${round + 1}: exactly one plays (${if (main { phone2.playing }) "phone" else "laptop"})", playing == 1)
+            val playing = main { listOf(phone2.isPlaying, laptop3.isPlaying).count { it } }
+            check("round ${round + 1}: exactly one plays (${if (main { phone2.isPlaying }) "phone" else "laptop"})", playing == 1)
             expectSame("round ${round + 1}: same queue", phone2, laptop3, 2_000)
             main { phone2.pause(); laptop3.pause() }
             delay(500)
         }
 
         println("\n19. Phone can't reach the server, but can reach the laptop")
-        main { phone2.sync.setWatched(false) }
+        main { phone2.setWatched(false) }
         phone2.close()
         main { laptop3.playList(listB, 4); laptop3.pause() }
         delay(1_500)
-        val offline = FakeDevice("offline-phone", "zotify", false, dir("phone"), brokenRepository(), credentials)
+        val offline = device(phoneKind, "offline-phone", "zotify", false, dir("phone"), noServer = true)
         main { offline.restoreQueue(listC, 0, 0) }
-        main { offline.start(); offline.sync.setWatched(true) }
+        main { offline.start(); offline.setWatched(true) }
         check("it links using the address it remembers", waitForLink(offline, 15_000))
         expectSame("and gets the laptop's queue over the link", laptop3, offline, 5_000)
         main { offline.moveUpNext(0, 2) }
         expectSame("its edit reaches the laptop", laptop3, offline, 3_000)
         delay(2_500)
         checkServerMatches("the laptop saves it to the server", laptop3)
-        main { offline.sync.setWatched(false) }
+        main { offline.setWatched(false) }
         offline.close()
 
         println("\n20. Takeover with no link (server only)")
-        val other = FakeDevice("other", "zotify-test", false, dir("other"), repository, { session.currentCredentials()?.copy(password = "x") })
+        val other = device(phoneKind, "other", "zotify-test", false, dir("other"), wrongPassword = true)
         main { other.start() }
         delay(2_000)
         expectSame("other device in step", laptop3, other, 6_000)
         main { launchPlay(laptop3) }
-        waitFor(3_000) { laptop3.playing }
+        waitFor(3_000) { laptop3.isPlaying }
         delay(1_000)
         val t3 = elapsed()
         main { launchPlay(other) }
-        val pausedLaptop = waitFor(15_000) { !laptop3.playing }
+        val pausedLaptop = waitFor(15_000) { !laptop3.isPlaying }
         check("laptop pauses within the server check (${elapsed() - t3} ms)", pausedLaptop != null)
         main { other.pause() }
         other.close()
 
         println("\n22. Link drops while the phone plays (network change)")
         val phone6 = phone(dir("phone6"))
-        main { phone6.start(); phone6.sync.setWatched(true) }
+        main { phone6.start(); phone6.setWatched(true) }
         check("phone links", waitForLink(phone6, 15_000))
         expectSame("in step", laptop3, phone6, 5_000)
         main { launchPlay(phone6) }
-        waitFor(3_000) { phone6.playing && !laptop3.playing }
+        waitFor(3_000) { phone6.isPlaying && !laptop3.isPlaying }
         delay(1_500)
-        main { linkOf(laptop3).disconnectAll() }
+        main { laptop3.disconnectAll() }
         delay(6_000)
         check("phone relinked", waitForLink(phone6, 15_000))
         delay(1_500)
         expectPosition("laptop back with the phone's position after the drop", laptop3, main { phone6.position() }, 1_100)
-        check("and follows it again", main { laptop3.sync.otherDevicePlays() })
+        check("and follows it again", main { laptop3.otherDevicePlays() })
         main { phone6.pause() }
         delay(500)
         phone6.close()
 
         println("\n21. The playing phone is killed (no goodbye), then restarted")
         val phone4 = phone(dir("phone"))
-        main { phone4.start(); phone4.sync.setWatched(true) }
+        main { phone4.start(); phone4.setWatched(true) }
         check("phone links", waitForLink(phone4, 15_000))
         expectSame("in step", laptop3, phone4, 5_000)
         main { launchPlay(phone4) }
-        waitFor(3_000) { phone4.playing && !laptop3.playing }
+        waitFor(3_000) { phone4.isPlaying && !laptop3.isPlaying }
         delay(2_000)
-        check("laptop follows it", main { laptop3.sync.otherDevicePlays() })
-        val keptItems = main { ArrayList(phone4.items) }
-        val keptCurrent = main { phone4.current }
-        val killedAt = main { phone4.position().also { linkOf(phone4).close(); phone4.scope.cancel() } }
+        check("laptop follows it", main { laptop3.otherDevicePlays() })
+        val keptItems = main { phone4.itemList() }
+        val keptCurrent = main { phone4.currentIndex() }
+        val killedAt = main { phone4.position().also { phone4.kill() } }
         delay(4_000)
         val a1 = main { laptop3.position() }
         delay(3_000)
         val a2 = main { laptop3.position() }
         check("laptop stops moving on once the link is gone (${a1 / 1000.0} s → ${a2 / 1000.0} s)", kotlin.math.abs(a2 - a1) < 300)
-        check("and stops treating it as playing", main { !laptop3.sync.otherDevicePlays() })
+        check("and stops treating it as playing", main { !laptop3.otherDevicePlays() })
         val phone5 = phone(dir("phone"))
         // Its saved position lags (saved every few seconds while playing).
         main { phone5.restoreQueue(keptItems, keptCurrent, (killedAt - 4_000).coerceAtLeast(0)) }
-        main { phone5.start(); phone5.sync.setWatched(true) }
+        main { phone5.start(); phone5.setWatched(true) }
         check("restarted phone links", waitForLink(phone5, 15_000))
         expectSame("restarted phone: same queue", laptop3, phone5, 5_000)
         delay(2_500)
         expectPosition("restarted phone picks up where it was killed, not its old save", phone5, killedAt, 700)
         expectPosition("and the laptop shows the same", laptop3, main { phone5.position() }, 100)
-        check("nobody plays", main { !laptop3.playing && !phone5.playing && !laptop3.sync.otherDevicePlays() && !phone5.sync.otherDevicePlays() })
+        check("nobody plays", main { !laptop3.isPlaying && !phone5.isPlaying && !laptop3.otherDevicePlays() && !phone5.otherDevicePlays() })
         main { launchPlay(laptop3) }
-        waitFor(3_000) { laptop3.playing }
+        waitFor(3_000) { laptop3.isPlaying }
         delay(1_000)
-        check("laptop plays again and the phone follows it", main { phone5.sync.otherDevicePlays() })
+        check("laptop plays again and the phone follows it", main { phone5.otherDevicePlays() })
         main { laptop3.pause() }
         delay(500)
         phone5.close()
 
         println("\n23. Likes and playlists")
         val phone7 = phone(dir("phone7"))
-        val heard = java.util.concurrent.CopyOnWriteArrayList<com.madhava.zotify.playback.LibraryChange>()
-        main { phone7.sync.onLibraryChanged = { heard += it } }
-        main { phone7.start(); phone7.sync.setWatched(true) }
+        main { phone7.hear(true) }
+        main { phone7.start(); phone7.setWatched(true) }
         check("phone links", waitForLink(phone7, 15_000))
         delay(500)
-        heard.clear()
+        main { phone7.clearHeard() }
         val t7 = elapsed()
-        main { laptop3.sync.libraryChanged(likes = true, song = "song-1", liked = true) }
-        val got = waitFor(2_000) { heard.isNotEmpty() }
-        check("a like reaches the phone (${elapsed() - t7} ms)", got != null && heard[0].song == "song-1" && heard[0].liked && heard[0].likes)
-        heard.clear()
-        main { laptop3.sync.libraryChanged(playlists = true) }
-        check("a playlist change reaches the phone", waitFor(2_000) { heard.any { it.playlists && !it.likes } } != null)
-        val laptopHeard = java.util.concurrent.CopyOnWriteArrayList<com.madhava.zotify.playback.LibraryChange>()
-        main { laptop3.sync.onLibraryChanged = { laptopHeard += it } }
-        main { phone7.sync.libraryChanged(likes = true, song = "song-2", liked = false) }
-        check("an unlike reaches the laptop", waitFor(2_000) { laptopHeard.any { it.song == "song-2" && !it.liked } } != null)
+        main { laptop3.libraryChanged(likes = true, song = "song-1", liked = true) }
+        val got = waitFor(2_000) { phone7.heard().isNotEmpty() }
+        val first = main { phone7.heard().firstOrNull() }
+        check("a like reaches the phone (${elapsed() - t7} ms)", got != null && first?.song == "song-1" && first.liked && first.likes)
+        main { phone7.clearHeard() }
+        main { laptop3.libraryChanged(playlists = true) }
+        check("a playlist change reaches the phone", waitFor(2_000) { phone7.heard().any { it.playlists && !it.likes } } != null)
+        main { laptop3.hear(true) }
+        main { phone7.libraryChanged(likes = true, song = "song-2", liked = false) }
+        check("an unlike reaches the laptop", waitFor(2_000) { laptop3.heard().any { it.song == "song-2" && !it.liked } } != null)
         // Not linked when it changed: told on relinking, once.
-        main { phone7.sync.setWatched(false) }
+        main { phone7.setWatched(false) }
         waitFor(5_000) { !phoneLinked(phone7) }
-        heard.clear()
-        main { laptop3.sync.libraryChanged(playlists = true) }
+        main { phone7.clearHeard() }
+        main { laptop3.libraryChanged(playlists = true) }
         delay(500)
-        check("nothing while not linked", heard.isEmpty())
-        main { phone7.sync.setWatched(true) }
+        check("nothing while not linked", main { phone7.heard().isEmpty() })
+        main { phone7.setWatched(true) }
         check("relinks", waitForLink(phone7))
-        check("caught up on relinking", waitFor(2_000) { heard.any { it.playlists } } != null)
+        check("caught up on relinking", waitFor(2_000) { phone7.heard().any { it.playlists } } != null)
         delay(500)
-        val count = heard.size
-        main { phone7.sync.setWatched(false) }
+        val count = main { phone7.heard().size }
+        main { phone7.setWatched(false) }
         waitFor(5_000) { !phoneLinked(phone7) }
-        main { phone7.sync.setWatched(true) }
+        main { phone7.setWatched(true) }
         waitForLink(phone7)
         delay(1_000)
-        check("but not again when nothing changed", heard.size == count)
-        main { laptop3.sync.onLibraryChanged = null }
-        main { phone7.sync.setWatched(false) }
+        check("but not again when nothing changed", main { phone7.heard().size } == count)
+        main { laptop3.hear(false) }
+        main { phone7.setWatched(false) }
         phone7.close()
 
         // 13. Signing out forgets what was shared.
         println("\n13. Reset (sign out)")
         val phone3 = phone(dir("phone"))
-        main { phone3.start(); phone3.sync.setWatched(true) }
+        main { phone3.start(); phone3.setWatched(true) }
         check("phone links", waitForLink(phone3, 15_000))
-        main { phone3.sync.reset() }
+        main { phone3.reset() }
         check("reset closes the link", waitFor(5_000) { !phoneLinked(phone3) } != null)
         delay(3_000)
         check("and it stays closed (signed out)", !phoneLinked(phone3))
@@ -821,18 +1052,13 @@ class SyncTest {
     }
 
     private fun launchPlay(device: FakeDevice) {
-        device.scope.launch { device.play() }
+        device.launchPlay()
     }
 
     private suspend fun waitForLink(device: FakeDevice, timeoutMs: Long = 12_000): Boolean =
         waitFor(timeoutMs) { phoneLinked(device) } != null
 
-    private fun phoneLinked(device: FakeDevice): Boolean = linkOf(device).live
-
-    private fun linkOf(device: FakeDevice): com.madhava.zotify.playback.DeviceLink {
-        val field = QueueSync::class.java.getDeclaredField("link").apply { isAccessible = true }
-        return field.get(device.sync) as com.madhava.zotify.playback.DeviceLink
-    }
+    private fun phoneLinked(device: FakeDevice): Boolean = device.linkLive()
 
     /** A repository whose every call fails as if there were no connection. */
     private fun brokenRepository(): MusicRepository {
@@ -852,7 +1078,7 @@ class SyncTest {
     /** The server's queue (via its note) rebuilds to what [device] has. */
     private suspend fun checkServerMatches(name: String, device: FakeDevice) {
         delay(1_500)
-        val probe = FakeDevice("probe", "zotify-probe", false, dir("probe-${System.nanoTime()}"), repository, credentials)
+        val probe = LocalDevice("probe", "zotify-probe", false, dir("probe-${System.nanoTime()}"), repository, credentials)
         main { probe.start() }
         val ok = waitFor(8_000) { probe.currentId() != null && probe.currentId() == device.currentId() && probe.upNextFull() == device.upNextFull() }
         check(name, ok != null) { "\n        server: ${probe.view()}\n        ${device.label}: ${device.view()}" }
