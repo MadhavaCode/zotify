@@ -238,3 +238,39 @@ bug list.
 - Tests: 64 unit tests (new: instant animations, read-ahead marking, holds, snapshot round
   trip); tours of every screen at 1600×1000 and 900×700, menus, dialogs, account menu, hovers
   and clicks frame by frame.
+
+## 2026-12-08 (evening): the first hand-test bug list
+
+- **Stale cover after a skip** (Up next panel open): the panel's big cover is a new image per
+  song, read and decoded after the skip, so the grey placeholder showed through the crossfade.
+  `async_image` now takes `ahead` URLs, decoded at the same size after the current one; the
+  panel passes the next and previous songs' covers (`PlayerState`), so a skip shows the new
+  cover on its first frame.
+- **Back button removed**; Esc / Alt+← / mouse back still go back. **Stacks bounded**: the
+  sidebar's Liked Songs and playlists use `Navigator::open_top` (root + that page only); `open`
+  moves a page already on the stack to the top; at most 12 pages a tab. 300 Liked ↔ playlist
+  switches in a tour: memory flat (it used to add two pages, with their state, per round trip).
+- **T8, slides**: compositor-style cached layers (`Modifier::cached_layer`, `CacheSpec`). A page
+  (and each lazy row once faded in) is recorded relative to itself and painted by a
+  sub-`Renderer` into its own image, lazily: only invalid parts that are needed (on screen,
+  not under an opaque cached layer). Outer frames copy the images. Lighting (shadows) is taken
+  from the rest position, so a sliding page isn't re-lit every frame (`Node.slide`).
+  Fast paths: copies and alpha copies (16-bit per-channel loops; AVX2 multiversioned), scaled
+  copies (bilinear by hand, rows first, page-sized on up to 4 threads), solid rects, rounded
+  corners (only the corner squares), offscreen composites; glow images painted in bands on
+  threads, four kept (three glows on screen thrashed two).
+  CPU per frame at 1920×1080, 144 Hz pacing (`ZOTIFY_TOUR_FRAME_MS=7`), quick build, full
+  clock, before → after: slide to Liked 70 → 5 ms; tab to Library 19 → 4–5 ms; tab to Home
+  28 → 6–8 ms; panel hide/show 33–37 → 19 ms (the page reflows each frame: still over 8 ms).
+  Pixels compared with the previous build: within 24 levels on anti-aliased corner pixels.
+- **Wheel glide**: 380 ms on linear-out-slow-in per notch (was ≤ 100 ms linear), retargeting
+  from where it is; touchpad steps still direct. **Shelves**: arrows gone; drag with a 6 dp
+  slop (a smaller move is still a click), velocity tracker, `LazyState::fling` on release.
+- **Playlist ⋯** beside Play/Shuffle (`round_glass_button`), also on an empty playlist.
+- **Glow**: player bar (cover's light, left), play/pause halo while playing, dialog dimming.
+  All still; nothing drawn with the window closed.
+- **Malloc arenas**: `mallopt(M_ARENA_MAX, 2)` first thing in main. Installed, paused: window
+  closed 26 → 9.4 MB anonymous after this session's work (0 ticks, 0 wake-ups in 60 s), open
+  on Home 36 MB, 0.02–0.03 % CPU. Cold start 48–52 ms (full clock).
+- Tests: 70 unit tests, all passing (new: blends against exact maths, scaled copy edges,
+  rounded corners, rect subtraction, bounded stacks).

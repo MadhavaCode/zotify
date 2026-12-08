@@ -12,12 +12,13 @@ command for animation cost).
 
 | | |
 |---|---|
-| 🖥️ **Same app** | Sidebar, Home shelves and search, Library (playlists, artists, albums, genres), album/artist/playlist pages, the Now playing + Up next panel, the player bar, right-click menus, dialogs, the keys (Space, Ctrl+F, F5, Esc / Alt+← / mouse back, Ctrl+Q). |
+| 🖥️ **Same app** | Sidebar, Home shelves and search, Library (playlists, artists, albums, genres), album/artist/playlist pages, the Now playing + Up next panel, the player bar, right-click menus, dialogs, the keys (Space, Ctrl+F, F5, Esc / Alt+← / mouse back, Ctrl+Q). Desktop touches: no on-screen back button (the sidebar takes you home), a playlist's menu beside Shuffle. |
 | 🔁 **Shared playback** | Speaks the phone's protocol byte for byte (direct link + server notes): the phone can't tell it from the Kotlin app. |
 | 🎛️ **Media keys** | MPRIS over D-Bus: `playerctl`, media keys and desktop media widgets control it, with cover art. |
 | ⚡ **Opens ready** | The window appears whole: Home's shelves, covers, accent glow and song count are already in place (kept from the last session, refreshed from the server a moment later; rows that changed glide). Covers load half a screen ahead of the scroll. |
-| ✨ **Motion** | Springs and short tweens on every click, all on interaction only: hover lights, cover tiles that lift, a heart that bursts a ring, skip buttons that nudge, a seek line that glides, a song row that flushes with the accent as it starts, titles that roll over on a new song. |
-| 🪶 **Light** | One 14 MB file. First frame on screen ~70 ms after launch; a second launch hands over to the running one in 15 ms. Paused with the window closed: 0 % CPU, and no wake-ups at all until libmpv has been loaded. About 20 MB of memory with the window closed, 36 MB open on Home (libmpv adds its own while playing). |
+| ✨ **Motion** | Springs and short tweens on every click, all on interaction only: hover lights, cover tiles that lift, a heart that bursts a ring, skip buttons that nudge, a seek line that glides, a song row that flushes with the accent as it starts, titles that roll over on a new song. The mouse wheel glides to a stop; Home's shelves slide under a drag and carry on when let go. |
+| 🎞️ **Smooth slides** | Pages and list rows are kept as images while they move (as a compositor does), so a page slide costs about 5 ms of CPU a frame at 1920×1080, well inside a 144 Hz screen's 7 ms. |
+| 🪶 **Light** | One 14 MB file. First frame on screen ~70 ms after launch; a second launch hands over to the running one in 15 ms. Paused with the window closed: 0 % CPU, and no wake-ups at all until libmpv has been loaded. About 10 MB of memory with the window closed, 36 MB open on Home (libmpv adds its own while playing). |
 
 ## How it's built
 
