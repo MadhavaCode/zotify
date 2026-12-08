@@ -11,6 +11,7 @@
 //!   click TEXT | rclick TEXT | hover TEXT   at the middle of the first match
 //!   clickat X Y        click at a point (dp)
 //!   scroll TEXT DY     mouse wheel over TEXT (DY in lines, + = down)
+//!   scrollat X Y DY    the same over the point (X, Y) dp
 //!   drag TEXT DX DY    press on TEXT, move by (DX, DY) dp in steps, release
 //!   dragat X Y DX DY   the same from the point (X, Y) dp
 //!   key NAME           esc, enter, space, tab, f5, left, right, up, down, ctrl+f, ctrl+q,
@@ -272,10 +273,18 @@ impl Tour {
                 self.engine.pointer_move(x, y);
                 self.pump(FRAME_MS);
             }
-            "scroll" => {
+            "scroll" | "scrollat" => {
                 let (target, dy) = rest.rsplit_once(' ').ok_or("scroll TEXT DY")?;
                 let dy: f32 = dy.parse().map_err(|_| "scroll TEXT DY")?;
-                let (x, y) = self.point(target).ok_or_else(|| missing(target))?;
+                let (x, y) = if name == "scrollat" {
+                    let v: Vec<f32> = target.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+                    if v.len() < 2 {
+                        return Err("scrollat X Y DY".into());
+                    }
+                    (v[0] * self.scale, v[1] * self.scale)
+                } else {
+                    self.point(target).ok_or_else(|| missing(target))?
+                };
                 self.engine.pointer_move(x, y);
                 self.engine.wheel(0.0, dy, false);
                 self.pump(FRAME_MS);
