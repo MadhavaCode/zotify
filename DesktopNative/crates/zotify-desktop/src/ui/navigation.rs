@@ -193,9 +193,20 @@ impl Navigator {
         false
     }
 
-    /// Clicking the tab you're on goes back to its root, then to the top of it.
+    /// Clicking the tab you're on goes back to its root, then to the top of it. Home is
+    /// always Home: leaving it lets its pages go, so coming back shows the Home page itself.
     pub fn select(&self, tab: Tab) {
         if tab != self.tab.get() {
+            if self.tab.get() == Tab::Home {
+                let mut stack = self.home.borrow_mut();
+                // The page showing lets go of its state once it has faded away (pages()); the
+                // ones under it aren't showing, so they let go here.
+                let last = stack.len() - 1;
+                for entry in stack.iter().take(last).skip(1) {
+                    entry.clear();
+                }
+                stack.truncate(1);
+            }
             self.last_move.set(Move::Tab);
             self.tab.set(tab);
             zui::request_frame();
@@ -265,14 +276,17 @@ mod tests {
         n.select(Tab::Library);
         assert_eq!(n.depth(), 1);
         assert_eq!(n.last_move(), Move::Tab);
+        n.open(Route::Artist("x".into()));
         n.select(Tab::Home);
-        assert_eq!(n.current().route, Route::Album("a".into()));
+        assert_eq!(n.depth(), 1, "Home is always Home");
+        assert_eq!(n.current().route, Route::Home);
+        n.select(Tab::Library);
+        assert_eq!(n.current().route, Route::Artist("x".into()), "Library keeps its pages");
         assert!(n.back());
         assert_eq!(n.last_move(), Move::Back);
-        assert!(!n.back());
-        n.select(Tab::Library);
         assert!(n.back());
         assert_eq!(n.tab(), Tab::Home);
+        assert!(!n.back());
     }
 
     #[test]
