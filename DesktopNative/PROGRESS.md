@@ -317,3 +317,23 @@ bug list.
   gone; the glow already joins them). The Now playing / Up next panel keeps its edge, and the
   small title bar of a scrolled page keeps its line.
 
+## 2026-12-08 (night): rows at rest, no title bars
+
+- **Wheel glides rest between rows** (`LazyState::wheel` → `landing`, `settle_on_edge`;
+  `LayoutInfo::rest_edges`): a step aims at the line edge nearest where it would land, at
+  least one line on, never past the top (padding shown) or the end. Edges come from the lines
+  on screen plus `LayoutInfo::beyond` (lines within two screens whose sizes earlier layouts
+  left in `sizes`), then one pitch at a time; if a glide still stops between edges, a 220 ms
+  glide carries it on to the next edge in its direction (never back). Traced in tours (first
+  line's offset after each glide): Home, Library → Albums (5-wide grid), a 29-song playlist:
+  every rest on an edge, single notches, bursts, up to the top and down to the end (where the
+  last row shows whole and the top one may be cut: the list can't go further). Found on the
+  way: scrolling up a playlist stuck below its header (aimed by song-row pitch, then settled
+  back); fixed by the known lines and the one-way settle. `animate_scroll_by` and
+  `animate_scroll_to_item` now set `scroll_target`, so a wheel step during them carries on
+  correctly. Touchpad steps (under 6 dp) still move directly.
+- **No title bar on scroll** (`compact_top_bar` removed: Home, Library, collection pages), and
+  the page glow no longer fades as you scroll (Home, collections; the sidebar's share follows).
+- **Sidebar**: the + sits right after "Playlists", 16 dp in a 24 dp button; row height kept.
+- Tests: 75. Frame costs unchanged; 0 frames while idle.
+
