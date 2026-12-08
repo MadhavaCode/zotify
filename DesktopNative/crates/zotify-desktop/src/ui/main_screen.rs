@@ -359,11 +359,7 @@ fn sidebar_actions(vm: &Rc<MainViewModel>) -> SidebarActions {
     let (v1, v2, v3, v4) = (vm.clone(), vm.clone(), vm.clone(), vm.clone());
     SidebarActions {
         select_tab: Rc::new(move |tab| v1.navigator.select(tab)),
-        open: Rc::new(move |route| {
-            if v2.navigator.current().route != route {
-                v2.navigator.open(route);
-            }
-        }),
+        open: Rc::new(move |route| v2.navigator.open_top(route)),
         new_playlist: Rc::new(move || v3.playlist_actions.start_new_playlist(None)),
         playlist_menu: Rc::new(move |id, name, at| v4.playlist_actions.open_playlist_menu(id, name, Some(at))),
     }

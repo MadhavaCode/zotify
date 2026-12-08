@@ -82,6 +82,10 @@ pub enum Move {
     Tab,
 }
 
+/// The most pages a tab keeps (its root included). Going deeper lets the oldest go, so
+/// wandering for days never grows the stacks.
+const MAX_DEPTH: usize = 12;
+
 pub struct Navigator {
     home: RefCell<Vec<Rc<Entry>>>,
     library: RefCell<Vec<Rc<Entry>>>,
@@ -126,9 +130,46 @@ impl Navigator {
         self.stack().borrow().len()
     }
 
+    /// Opens [route] from a page. A page already on the stack moves to the top (keeping its
+    /// state) instead of being opened twice; past [MAX_DEPTH] the oldest pages go.
     pub fn open(&self, route: Route) {
+        let mut stack = self.stack().borrow_mut();
+        if stack.last().is_some_and(|e| e.route == route) {
+            return;
+        }
         self.last_move.set(Move::Forward);
-        self.stack().borrow_mut().push(Entry::new(route));
+        let entry = match stack.iter().skip(1).position(|e| e.route == route) {
+            Some(i) => stack.remove(i + 1),
+            None => Entry::new(route),
+        };
+        stack.push(entry);
+        while stack.len() > MAX_DEPTH {
+            // Never the one showing (the top) or the one leaving (just under it).
+            stack.remove(1).clear();
+        }
+        zui::request_frame();
+    }
+
+    /// Opens [route] as the tab's only page over its root (the sidebar's Liked Songs and
+    /// playlists): whatever was between goes, so clicking between them never piles pages up.
+    pub fn open_top(&self, route: Route) {
+        let mut stack = self.stack().borrow_mut();
+        if stack.last().is_some_and(|e| e.route == route) {
+            return;
+        }
+        self.last_move.set(Move::Forward);
+        let entry = match stack.iter().skip(1).position(|e| e.route == route) {
+            Some(i) => stack.remove(i + 1),
+            None => Entry::new(route),
+        };
+        // The page showing now lets go of its state once it has slid away (pages()); any
+        // under it aren't showing, so they let go here.
+        let last = stack.len() - 1;
+        for e in stack.iter().take(last).skip(1) {
+            e.clear();
+        }
+        stack.truncate(1);
+        stack.push(entry);
         zui::request_frame();
     }
 
@@ -244,6 +285,38 @@ mod tests {
         assert_eq!(n.current().route, Route::Album("a".into()));
         n.close(&Route::Album("a".into()));
         assert_eq!(n.depth(), 1);
+    }
+
+    #[test]
+    fn sidebar_pages_never_pile_up() {
+        let n = Navigator::new();
+        for _ in 0..500 {
+            n.open_top(Route::Liked);
+            n.open_top(Route::Playlist("p".into()));
+        }
+        assert_eq!(n.depth(), 2);
+        assert_eq!(n.current().route, Route::Playlist("p".into()));
+        n.open(Route::Album("a".into()));
+        n.open_top(Route::Liked);
+        assert_eq!(n.depth(), 2);
+        assert!(n.back());
+        assert_eq!(n.depth(), 1);
+    }
+
+    #[test]
+    fn open_moves_a_page_up_and_stays_bounded() {
+        let n = Navigator::new();
+        n.open(Route::Album("a".into()));
+        n.open(Route::Artist("x".into()));
+        let album = n.stack().borrow()[1].clone();
+        n.open(Route::Album("a".into()));
+        assert_eq!(n.depth(), 3);
+        assert!(Rc::ptr_eq(&n.current(), &album));
+        for i in 0..100 {
+            n.open(Route::Album(i.to_string()));
+        }
+        assert_eq!(n.depth(), MAX_DEPTH);
+        assert_eq!(n.stack().borrow()[0].route, Route::Home);
     }
 
     #[test]
