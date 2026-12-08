@@ -488,7 +488,7 @@ impl<'a> Ui<'a> {
         f(&mut scope);
         let state = config.state.clone();
         let total = scope.count;
-        let range = LazyNode::plan(&state, total, &scope.keys, config.vertical);
+        let range = LazyNode::plan(&state, total, &scope.keys, &scope.full, config.vertical);
         let lazy = Rc::new(LazyNode {
             state,
             vertical: config.vertical,

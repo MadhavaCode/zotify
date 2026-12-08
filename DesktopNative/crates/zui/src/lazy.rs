@@ -86,6 +86,8 @@ pub struct LazyState {
     scroll_target: Cell<f32>,
     scroll_done: Cell<f32>,
     in_progress: Cell<u32>,
+    /// Columns at the last layout (a grid's items share lines: planning counts that).
+    columns: Cell<usize>,
 }
 
 impl Default for LazyState {
@@ -107,6 +109,7 @@ impl LazyState {
             can_back: Cell::new(false),
             can_forward: Cell::new(false),
             want: Cell::new(None),
+            columns: Cell::new(1),
             anims: RefCell::new(HashMap::new()),
             last_positions: RefCell::new(HashMap::new()),
             last_keys: RefCell::new(HashSet::new()),
@@ -325,7 +328,7 @@ pub struct LazyNode {
 
 impl LazyNode {
     /// Which items to build this frame, from the last layout (and a pending scroll).
-    pub fn plan(state: &LazyState, total: usize, keys: &[Key], vertical: bool) -> (usize, usize) {
+    pub fn plan(state: &LazyState, total: usize, keys: &[Key], full_span: &[bool], vertical: bool) -> (usize, usize) {
         let _ = vertical;
         if total == 0 {
             return (0, 0);
@@ -348,7 +351,13 @@ impl LazyNode {
         }
         let sizes = state.sizes.borrow();
         let average = if sizes.is_empty() { 48 } else { (sizes.values().map(|v| *v as i64).sum::<i64>() / sizes.len() as i64) as i32 };
-        let size_of = |i: usize| keys.get(i).and_then(|k| sizes.get(k)).copied().unwrap_or(average).max(1);
+        // A grid cell takes a share of its line (planning per item as if each were a line
+        // built a fifth of the screen, and layout needed pass after pass for the rest).
+        let columns = state.columns.get().max(1) as i32;
+        let size_of = |i: usize| {
+            let size = keys.get(i).and_then(|k| sizes.get(k)).copied().unwrap_or(average).max(1);
+            if full_span.get(i).copied().unwrap_or(true) { size } else { (size / columns).max(1) }
+        };
         let pending = state.pending.get() + state.scroll_anim.borrow().as_ref().map(|a| a.target() - state.scroll_done.get()).unwrap_or(0.0);
         // Room before: a screen's worth when scrolling back, a few items otherwise.
         let mut start = first;
@@ -456,6 +465,7 @@ pub fn measure(tree: &mut Tree, id: NodeId, lazy: &Rc<LazyNode>, c: Constraints)
             (((cross_avail + gap) / (min + gap)).max(1)) as usize
         }
     };
+    state.columns.set(columns);
     let cross_gap = px(lazy.cross_arrangement.spacing_dp());
     let cell_sizes: Vec<i32> = if lazy.grid.is_some() {
         let without = (cross_avail - cross_gap * (columns as i32 - 1)).max(0);
