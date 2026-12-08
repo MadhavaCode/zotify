@@ -19,7 +19,7 @@ const LINES_PER_NOTCH: f32 = 3.0;
 
 /// How long a wheel step glides (linear-out-slow-in: most of the way at once, then a soft
 /// landing).
-pub(crate) const WHEEL_GLIDE_MS: i32 = 380;
+pub(crate) const WHEEL_GLIDE_MS: i32 = 600;
 
 /// The glide for a wheel step.
 pub(crate) fn wheel_glide() -> Spec {
