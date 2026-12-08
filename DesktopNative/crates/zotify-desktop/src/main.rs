@@ -239,6 +239,7 @@ fn set_up_clipboard() {
 
 fn main() {
     let started = Instant::now();
+    system::libc::limit_malloc_arenas();
     let args: Vec<String> = std::env::args().collect();
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     if let Some(file) = arg("--tour") {
