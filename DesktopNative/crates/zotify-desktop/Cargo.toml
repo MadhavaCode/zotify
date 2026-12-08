@@ -1,0 +1,35 @@
+[package]
+name = "zotify-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zotify for the Linux desktop"
+build = "build.rs"
+
+[[bin]]
+name = "zotify-desktop"
+path = "src/main.rs"
+
+[dependencies]
+zui = { path = "../zui" }
+zrt = { path = "../zrt" }
+zotify-core = { path = "../zotify-core" }
+winit.workspace = true
+softbuffer.workspace = true
+tiny-skia.workspace = true
+cosmic-text.workspace = true
+image.workspace = true
+fast_image_resize.workspace = true
+ureq.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+getrandom.workspace = true
+zbus.workspace = true
+libc.workspace = true
+arboard.workspace = true
+
+[features]
+# Before the switch from the Kotlin app: names and folders of its own (see names.rs).
+default = ["next"]
+next = ["zotify-core/next"]

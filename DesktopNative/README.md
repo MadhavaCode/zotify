@@ -1,0 +1,69 @@
+# Zotify for Linux (native)
+
+The desktop side of Zotify, rewritten in Rust: the same look, motion and features as the
+Compose Desktop app in [`../DesktopApp`](../DesktopApp), and the same shared playback with the
+phone, in a single small binary with no Java runtime. It starts in a fraction of a second, sits
+at 0 % CPU when paused, and uses a few tens of MB of memory.
+
+Measured on a laptop whose CPU was held at 1.5 GHz (`tools/measure.sh`, and the tour's `frames`
+command for animation cost).
+
+## Highlights
+
+| | |
+|---|---|
+| 🖥️ **Same app** | Sidebar, Home shelves and search, Library (playlists, artists, albums, genres), album/artist/playlist pages, the Now playing + Up next panel, the player bar, right-click menus, dialogs, the keys (Space, Ctrl+F, F5, Esc / Alt+← / mouse back, Ctrl+Q). |
+| 🔁 **Shared playback** | Speaks the phone's protocol byte for byte (direct link + server notes): the phone can't tell it from the Kotlin app. |
+| 🎛️ **Media keys** | MPRIS over D-Bus: `playerctl`, media keys and desktop media widgets control it, with cover art. |
+| 🪶 **Light** | One 14 MB file. First frame on screen ~70 ms after launch; a second launch hands over to the running one in 15 ms. Paused with the window closed: 0 % CPU, and no wake-ups at all until libmpv has been loaded. About 20 MB of memory with the window closed, 36 MB open on Home (libmpv adds its own while playing). |
+
+## How it's built
+
+A Cargo workspace of four crates:
+
+- **`zrt`**: a small single-thread async executor (Kotlin's `Dispatchers.Main.immediate`) with
+  observable state (`StateFlow`, events). No tokio.
+- **`zui`**: a Compose-like UI engine: positional ids, remembered state, effects, Row/Column/Box
+  and lazy lists with Compose's measuring rules, springs and tweens, item animations, text
+  fields; drawn on the CPU with tiny-skia into a winit + softbuffer window, repainting only the
+  rectangles that changed. Text is Geist through cosmic-text.
+- **`zotify-core`**: the Subsonic client (ureq), the play queue, saved login and queue files
+  (readable by the Kotlin app too), libmpv playback (loaded at run time), and shared playback
+  (`QueueSync` + the direct link).
+- **`zotify-desktop`**: the app: screens, the window, MPRIS (zbus), Hyprland focus.
+
+The screens are ported from the Kotlin app function by function, so the two read side by side.
+
+## Build & install
+
+Requirements: Rust (the toolchain in `rust-toolchain.toml`), `mpv` (for libmpv), a D-Bus
+session. Runs natively on Wayland (X11 works too).
+
+Point the app at your server in `local.properties` (never committed); it prefills the login:
+
+```properties
+zotify.server=http://192.168.1.20:4533
+```
+
+Then:
+
+```bash
+./install.sh          # builds it and installs it for your user (no root)
+zotify-desktop        # or open "Zotify" from your app menu
+./rollback.sh         # puts the Kotlin app back in its place
+```
+
+It installs as `zotify-desktop` (`~/.local/bin/zotify-desktop`,
+`~/.local/share/zotify-desktop/`), and reads and writes the same login, queue and cover files as
+the Kotlin app, so you can switch between them freely. `./install.sh --next` installs a test
+build under names of its own (`zotify-desktop-next`) that never meets the installed one.
+
+## Tests
+
+- `cargo test --workspace`: engine, core and app unit tests.
+- `zotify-desktop --tour FILE --shots DIR`: drives the real UI offscreen from a command file (the
+  same language as the Kotlin app's `uiTour`, so one file drives both) and saves screenshots.
+- Shared playback: `../DesktopApp`'s `./gradlew syncTest` runs its 121 checks with either app on
+  either side: build `cargo build --release -p zotify-core --example sync_device`, then set
+  `ZOTIFY_SYNC_DEVICE` to it and `ZOTIFY_SYNCTEST_LAPTOP` / `ZOTIFY_SYNCTEST_PHONE` to `rust` or
+  `kotlin`.

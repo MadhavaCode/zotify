@@ -1,0 +1,53 @@
+[workspace]
+resolver = "3"
+members = ["crates/zrt", "crates/zui", "crates/zotify-core", "crates/zotify-desktop"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "x11"] }
+softbuffer = { version = "0.4.8", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "x11-dlopen"] }
+tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
+cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash", "fontconfig"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+fast_image_resize = { version = "6.2.0", default-features = false, features = ["std"] }
+# rustls with ring, not ureq's default aws-lc-rs: the same TLS for https servers, about a
+# tenth of the code in the binary (T9). The provider is set in `api::tls_config`.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.156"
+md-5 = "0.11.0"
+sha2 = "0.11.3"
+hmac = "0.13.0"
+aes-gcm = "0.11.1"
+base64 = "0.23.1"
+getrandom = "0.4.3"
+zbus = { version = "6.6.0", default-features = false, features = ["default-rt", "proxy", "service"] }
+libc = "0.2.191"
+libloading = "0.9.1"
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+strip = true
+panic = "unwind"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# Release speed for test runs without the long link (the installed build uses `release`).
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = false

@@ -1,0 +1,8 @@
+[package]
+name = "zrt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A small single-thread async executor (timers, background work) and state flows"
+
+[dependencies]

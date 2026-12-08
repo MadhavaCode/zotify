@@ -1,0 +1,3 @@
+# The code is written wide, close to the Kotlin it was ported from (line for line where it can).
+max_width = 160
+use_small_heuristics = "Max"

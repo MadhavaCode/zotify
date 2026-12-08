@@ -1,0 +1,11 @@
+[package]
+name = "zui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A small retained UI engine: layout, text, drawing, springs, input"
+
+[dependencies]
+zrt = { path = "../zrt" }
+tiny-skia.workspace = true
+cosmic-text.workspace = true
