@@ -1,5 +1,5 @@
 #!/bin/sh
-# Measures an installed Zotify (FullChange targets T1, T4, T5, T6, T10):
+# Measures an installed Zotify (PROGRESS.md's targets T1, T4, T5, T6, T10):
 #   tools/measure.sh startup [BIN]     first frame on screen, 5 cold starts (quits each)
 #   tools/measure.sh idle [BUS]        memory and CPU of the running app, paused, over 60 s
 #   tools/measure.sh playing [BUS]     CPU while playing at volume 0 for 23 s, then pauses.

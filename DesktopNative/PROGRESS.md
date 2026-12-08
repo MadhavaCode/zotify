@@ -1,7 +1,23 @@
 # Rust rewrite — progress log
 
-The plan is `../FullChange.txt` (private, not committed). This file is the working memory:
-what's done, how it was checked, decisions and open issues. Nothing personal goes here.
+This file is the working memory of the rewrite: what's done, how it was checked, decisions and
+open issues. Nothing personal goes here. (The plan it followed was a private file, retired once
+the work was done; its targets are below.)
+
+## Targets
+
+Ceilings the app had to meet (and aims, far below them):
+
+- **T1** cold start, launch → first full frame on screen: ceiling 120 ms, aim ≤ 30 ms.
+- **T2** reopen (app running, window closed → shown): ceiling 40 ms, aim one frame.
+- **T3** second launch while running (raises the running one): ceiling 30 ms, aim ≤ 10 ms.
+- **T4** memory without libmpv's own buffers: ceiling 25 MB window closed, 45 MB open on Home.
+- **T5** paused, window open or closed: 0.00 % CPU over 60 s and no wake-ups.
+- **T6** playing, window open: ceiling 0.3 % CPU; closed: mpv's decoding only.
+- **T7** following the phone, window open: ceiling 0.3 % CPU.
+- **T8** animations: ceiling 8 ms of CPU per animated frame at 1920×1080, aim ≤ 3 ms.
+- **T9** install size: ceiling 15 MB, no bundled runtime.
+- **T10** quit ends the process within 1 s after saving: 30 start / play / quit cycles, no hang.
 
 ## Decisions (and why)
 
@@ -175,3 +191,50 @@ bug list.
     `data-loop` 0.27 %); window closed: 1.5 %. T6 (0.3 %) is not met: almost all of it is
     libmpv decoding and the audio loop, not the app.
   - T8: see the table above (slides and panel over 8 ms).
+
+## 2026-12-08 (later): a window that opens whole, faster covers, motion pass
+
+- **The problem**: a new window showed Home with empty cover squares for about a second, then
+  everything popped in (covers, the accent glow, the song count).
+- **Opens whole** (`ui/reveal.rs`, `host.rs`): a newly opened window (cold start or reopen,
+  signed in) isn't presented until its content is ready. Whatever the first screen still waits
+  for holds a `reveal::Hold`: on-screen covers that are on the disk, the accent worked out from
+  the playing song's cover, and (without a snapshot) Home's first page and rows. Meanwhile
+  frames are built and laid out but not painted (`Engine::hold_paint`) and animations land on
+  the next frame (`zui::anim::set_instant`), so nothing fades or slides in a window that nobody
+  sees; then one full paint, and that's the first frame shown. A cover the server must send
+  isn't waited for (it fades in when it comes); after 1 s (`REVEAL_MAX_MS`) the window shows
+  whatever is missing. Tours mirror it (`start` waits for the reveal).
+- **Home snapshot** (`ui/home/snapshot.rs`, `~/.local/state/zotify-desktop/home.json`, per
+  account, deleted on sign-out, not used offline): the rows, the first page of songs and the
+  library size, as Home last had them, so Home is in place at once and the server's answers
+  replace it a moment later (shelf tiles have item animations, so a changed row glides). The
+  random row shown is the one fetched last time; the one fetched now is saved for next time,
+  its covers put on the disk meanwhile, so it doesn't swap as the window opens.
+- **Covers**: worker pools by kind (`zrt::rt`): IO (4 threads: API calls, files), covers on the
+  disk (3: on screen first, then read-ahead), covers from the server (4: on screen first). An
+  on-screen cover no longer queues behind API calls or downloads. Lazy lists measure half a
+  screen past the end (`lazy.rs`): those rows are built and sized (their covers start loading)
+  but not placed; `zui::building_offscreen()` tells their covers they're read-ahead. A cover
+  ready within 100 ms of being asked for shows at once instead of fading.
+- Measured (tours, 1600×1000, CPU unthrottled): window shown 110–170 ms after start with a
+  snapshot (covers, glow, count all in place in the first frame), ~360 ms without one.
+- Installed release build (unthrottled CPU; the 1.5 GHz cap was lifted): T1 first frame on
+  screen 53.5–55.1 ms, already whole (held 29–30 ms for disk covers and the accent); without a
+  snapshot (only the very first start, or after signing in) 400–800 ms, waiting on the server.
+  T2 reopen: shown whole 13–14 ms after the window is asked for (aim one frame: met). T9
+  13.95 MB. Window closed, paused: 0 ticks and 0 wake-ups in 60 s, RssAnon 8.5 MB.
+- **Motion pass** (all on interaction, nothing looping): hover light on buttons, pills, genre
+  cards, Library's pinned rows, the avatar (also while its menu is open) and the search pill;
+  album tiles lift 4.5 % under the pointer (scaled while drawing); the sidebar icon pops on
+  selection; the heart bursts an accent ring when you like a song; skip buttons nudge 5 dp the
+  way they skip; play/pause swells a little under the pointer; a click on the seek line glides
+  the line to the new place; the bar's title and artist roll over on a new song, the heart
+  gliding with the title's width; a song row flushes with the accent when clicked or when it
+  becomes the playing one while shown.
+- Cost (tour `frames`, CPU per frame, average, same tour on the previous commit vs now): page
+  slides and the Liked page unchanged (14–15, 21, 50, 45 ms); Home scroll 3.7 → 4.6 ms (the
+  read-ahead); panel hide 22 → 26 ms (tiles fading in as the row widens). Nothing runs idle.
+- Tests: 64 unit tests (new: instant animations, read-ahead marking, holds, snapshot round
+  trip); tours of every screen at 1600×1000 and 900×700, menus, dialogs, account menu, hovers
+  and clicks frame by frame.
