@@ -12,10 +12,11 @@
 //!   clickat X Y        click at a point (dp)
 //!   scroll TEXT DY     mouse wheel over TEXT (DY in lines, + = down)
 //!   drag TEXT DX DY    press on TEXT, move by (DX, DY) dp in steps, release
+//!   dragat X Y DX DY   the same from the point (X, Y) dp
 //!   key NAME           esc, enter, space, tab, f5, left, right, up, down, ctrl+f, ctrl+q,
 //!                      alt+left, backspace (or UiTour.kt's Escape, Space, Enter, F5, CtrlF, AltLeft)
 //!   type TEXT          types TEXT into the focused field
-//!   frames MS          counts frames drawn over MS
+//!   frames MS          counts frames drawn over MS (ZOTIFY_TOUR_FRAME_MS: time between frames)
 //!   quit
 //! Safety: quits after 2 minutes without a command, and if memory passes 2.5 GB.
 
@@ -35,6 +36,11 @@ use crate::ui;
 const IDLE_QUIT: Duration = Duration::from_secs(120);
 const RSS_LIMIT_BYTES: u64 = 2_500 * 1024 * 1024;
 const FRAME_MS: u64 = 16;
+
+/// Time between frames (ms): 16, or ZOTIFY_TOUR_FRAME_MS (7 for a 144 Hz screen).
+fn frame_ms() -> u64 {
+    std::env::var("ZOTIFY_TOUR_FRAME_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(16)
+}
 
 struct Tour {
     engine: Engine,
@@ -116,7 +122,7 @@ impl Tour {
             if now >= end {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(FRAME_MS).min(end - now));
+            std::thread::sleep(Duration::from_millis(frame_ms()).min(end - now));
         }
     }
 
@@ -274,12 +280,20 @@ impl Tour {
                 self.engine.wheel(0.0, dy, false);
                 self.pump(FRAME_MS);
             }
-            "drag" => {
+            "drag" | "dragat" => {
                 let mut parts = rest.rsplitn(3, ' ');
                 let dy: f32 = parts.next().and_then(|s| s.parse().ok()).ok_or("drag TEXT DX DY")?;
                 let dx: f32 = parts.next().and_then(|s| s.parse().ok()).ok_or("drag TEXT DX DY")?;
                 let target = parts.next().ok_or("drag TEXT DX DY")?;
-                let (x, y) = self.point(target).ok_or_else(|| missing(target))?;
+                let (x, y) = if name == "dragat" {
+                    let v: Vec<f32> = target.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+                    if v.len() < 2 {
+                        return Err("dragat X Y DX DY".into());
+                    }
+                    (v[0] * self.scale, v[1] * self.scale)
+                } else {
+                    self.point(target).ok_or_else(|| missing(target))?
+                };
                 self.engine.pointer_move(x, y);
                 self.engine.pointer_button(Button::Primary, true);
                 self.pump(FRAME_MS);
