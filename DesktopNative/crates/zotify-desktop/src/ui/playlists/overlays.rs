@@ -8,10 +8,11 @@ use zotify_core::data::models::{Playlist, Song};
 use zotify_core::data::playlist_editor::is_reserved_playlist_name;
 use zui::Color;
 use zui::anim::Spec;
+use zui::geom::{Point, Rect};
 use zui::input::PointerKind;
 use zui::lazy::LazyState;
 use zui::modifier::{Align, Arrangement, Modifier};
-use zui::paint::Shape;
+use zui::paint::{Blend, Brush, Shape};
 use zui::textfield::TextFieldState;
 use zui::transition::Change;
 use zui::tree::{Overflow, TextAlign, TextSpec};
@@ -19,6 +20,7 @@ use zui::ui::{LazyConfig, Ui};
 
 use crate::assets::Icon;
 use crate::ui::back::back_handler;
+use crate::ui::components::accent::{accent, vividness};
 use crate::ui::components::buttons::{primary_button, secondary_button};
 use crate::ui::components::cover_art::{CoverOptions, cover_art};
 use crate::ui::components::fields::{ZFieldOptions, z_text_field};
@@ -78,6 +80,10 @@ fn dialog_host(ui: &mut Ui, actions: &Rc<PlaylistActions>, target: Option<Playli
     let d = dismiss.clone();
     back_handler(ui, shown, move || d());
 
+    // A faint glow of the accent in the dimming, round where the dialog sits (the middle).
+    let glow = accent(ui);
+    let strength = 0.22 * (0.6 + 0.4 * vividness(glow));
+    let scale = ui.scale();
     ui.boxed(Modifier::new().fill_max_size(), Align::TOP_START, |ui| {
         let d = dismiss.clone();
         // MutableTransitionState(false): every dialog comes in, the first one too.
@@ -88,7 +94,17 @@ fn dialog_host(ui: &mut Ui, actions: &Rc<PlaylistActions>, target: Option<Playli
             &Change::none().fade(motion::fade_out(220)),
             Modifier::new().fill_max_size(),
             |ui| {
-                ui.leaf(Modifier::new().fill_max_size().background(Color::BLACK.with_alpha(0.62)).pointer_input(move |e| {
+                let dim = Modifier::new().fill_max_size().background(Color::BLACK.with_alpha(0.62)).draw_behind(move |d| {
+                    let (w, h) = d.size;
+                    let brush = Brush::Radial {
+                        colors: vec![glow.with_alpha(strength), glow.with_alpha(strength * 0.45), Color::TRANSPARENT],
+                        stops: Some(vec![0.0, 0.45, 1.0]),
+                        center: Some(Point::new(w / 2.0, h / 2.0)),
+                        radius: 380.0 * scale,
+                    };
+                    d.rect_brush(&brush, Rect::new(0.0, 0.0, w, h), Blend::SrcOver);
+                });
+                ui.leaf(dim.pointer_input(move |e| {
                     // detectTapGestures: a press and a release on the dimming.
                     match e.kind {
                         PointerKind::Press if e.inside => e.consume(),

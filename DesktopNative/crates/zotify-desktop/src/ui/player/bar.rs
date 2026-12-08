@@ -13,12 +13,13 @@ use zui::color::lerp;
 use zui::geom::{Point, Rect};
 use zui::input::{Button, Cursor, PointerKind};
 use zui::modifier::{Align, Arrangement, Modifier};
+use zui::paint::{Blend, Brush};
 use zui::transition::{Change, ContentTransform, SizeTransform};
 use zui::tree::TextAlign;
 use zui::ui::{Ui, hash_key};
 
 use crate::assets::Icon;
-use crate::ui::components::accent::accent;
+use crate::ui::components::accent::{accent, vividness};
 use crate::ui::components::buttons::{IconButton, hover_light, icon_circle_button};
 use crate::ui::components::cover_art::{CoverOptions, cover_art};
 use crate::ui::components::pressable::pressable;
@@ -47,11 +48,21 @@ pub fn player_bar(ui: &mut Ui, images: &Rc<Images>, state: &PlayerState, liked: 
         return;
     };
     let scale = ui.scale();
+    // The cover's light spills softly across the bar's left side.
+    let glow = accent(ui);
+    let glow_strength = 0.2 * (0.45 + 0.55 * vividness(glow));
     let m = modifier
         .fill_max_width()
         .height(BAR_HEIGHT)
         .background(colors::BLACK)
-        .draw_behind(move |d| d.rect(colors::HAIRLINE, Rect::new(0.0, 0.0, d.size.0, scale)))
+        .draw_behind(move |d| {
+            let (w, h) = d.size;
+            let center = Point::new((16.0 + 28.0) * scale, h / 2.0);
+            let reach = 320.0 * scale;
+            let brush = Brush::radial(vec![glow.with_alpha(glow_strength), glow.with_alpha(glow_strength * 0.3), Color::TRANSPARENT], Some(center), reach);
+            d.rect_brush(&brush, Rect::new(0.0, 0.0, w.min(center.x + reach), h), Blend::SrcOver);
+            d.rect(colors::HAIRLINE, Rect::new(0.0, 0.0, w, scale));
+        })
         .padding_h(16.0);
     ui.row(m, Arrangement::Start, Align::CENTER, |ui| {
         // What's playing. A click on it shows Now playing.
@@ -178,12 +189,21 @@ pub fn heart_button(ui: &mut Ui, liked: bool, size: f32, on_click: Rc<dyn Fn()>)
 /// Play/pause: a white circle, the icon popping as it swaps.
 #[track_caller]
 fn play_pause_button(ui: &mut Ui, playing: bool, on_click: Rc<dyn Fn()>) {
-    // Under the pointer the white circle swells a little.
+    // Under the pointer the white circle swells a little. While music plays, a soft halo in the
+    // accent sits around it (it comes and goes with play and pause; nothing moves meanwhile).
     let (hover, hover_mod) = hover_light(ui, true);
+    let accent = accent(ui);
+    let halo = ui.animate_float(if playing { 1.0 } else { 0.0 }, if playing { motion::fade_in(420, 0) } else { motion::fade_out(260) });
     let m = pressable(ui, Modifier::new().size(40.0).tag(if playing { "Pause" } else { "Play" }).then(hover_mod), true, 0.9, move || on_click());
     let m = m.draw_behind(move |d| {
         let (w, h) = d.size;
-        d.circle(colors::TEXT_PRIMARY, Point::new(w / 2.0, h / 2.0), w.min(h) / 2.0 * (1.0 + 0.07 * hover));
+        let (center, radius) = (Point::new(w / 2.0, h / 2.0), w.min(h) / 2.0);
+        if halo > 0.0 {
+            let reach = radius * 2.1;
+            let brush = Brush::radial(vec![accent.with_alpha(0.55 * halo), accent.with_alpha(0.16 * halo), Color::TRANSPARENT], Some(center), reach);
+            d.circle_brush(&brush, center, reach);
+        }
+        d.circle(colors::TEXT_PRIMARY, center, radius * (1.0 + 0.07 * hover));
     });
     ui.boxed(m, Align::CENTER, |ui| {
         ui.animated_content(
