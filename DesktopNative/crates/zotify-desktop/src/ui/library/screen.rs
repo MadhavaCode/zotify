@@ -17,6 +17,7 @@ use crate::assets::Icon;
 use crate::ui::components::accent::accent;
 use crate::ui::components::chrome::{SCREEN_GUTTER, ambient_glow, compact_top_bar, large_title};
 use crate::ui::components::fields::search_field;
+use crate::ui::components::page_light::{self, PageLight};
 use crate::ui::components::rows::{MediaRowOptions, album_tile, filter_pill, genre_card, media_row, row_surface, song_count};
 use crate::ui::components::state_views::{error_view, grid_skeletons, loading_more, message_view, song_row_skeletons};
 use crate::ui::home::screen::status_bar_scrim;
@@ -77,6 +78,7 @@ pub fn library_screen(ui: &mut Ui, images: &Rc<Images>, vm: &Rc<LibraryViewModel
     ui.boxed(Modifier::new().fill_max_size().background(colors::BLACK), Align::TOP_START, |ui| {
         let accent = accent(ui);
         ambient_glow(ui, accent, 0.16, Modifier::new().fill_max_width().height(360.0));
+        page_light::publish(page_light::page_of(ui), PageLight { color: accent, strength: 0.16, height: 360.0 });
         let pills: Rc<ScrollState> = (*ui.remember(ScrollState::new)).clone();
         let config = LazyConfig::column(&grid)
             // As many tiles across as fit; rows (playlists, artists) span the whole width.

@@ -6,6 +6,7 @@ pub mod chrome;
 pub mod cover_art;
 pub mod fields;
 pub mod menu;
+pub mod page_light;
 pub mod pointer;
 pub mod pressable;
 pub mod rows;

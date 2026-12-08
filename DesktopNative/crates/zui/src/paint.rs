@@ -326,14 +326,15 @@ impl Image {
 thread_local! {
     static FILL_IMAGES: std::cell::RefCell<Vec<(u64, Rc<Image>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
-/// How many painted fill images are kept: a page's and the one sliding over it.
-const FILL_IMAGES_KEPT: usize = 4;
+/// How many painted fill images are kept: two pages' glows in a slide, the panel's, and the
+/// sidebar's two (the page glow carried on, cross-fading between pages).
+const FILL_IMAGES_KEPT: usize = 6;
 
 /// [fills] (each a rect and what fills it, in a w×h px area) painted once into an image, and
 /// the same image again while they stay the same. For big soft backgrounds drawn on every
 /// frame otherwise (a page's glow: three page-wide gradients under each scroll and slide);
-/// an image is a plain copy wherever it lands. The last four are kept until the window closes
-/// (three glows can be on screen at once).
+/// an image is a plain copy wherever it lands. The last six are kept until the window closes
+/// (five can be on screen at once).
 pub fn fills_image(w: f32, h: f32, fills: &[(Rect, Fill)]) -> Option<Rc<Image>> {
     let (pw, ph) = (w.round() as u32, h.round() as u32);
     if pw == 0 || ph == 0 {

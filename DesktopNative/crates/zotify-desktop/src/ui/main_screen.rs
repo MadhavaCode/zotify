@@ -23,6 +23,7 @@ use crate::app::App;
 use crate::ui::back::{BackDispatcher, back_handler};
 use crate::ui::collection::screen::{CollectionProps, collection_screen};
 use crate::ui::collection::view_model::CollectionViewModel;
+use crate::ui::components::page_light;
 use crate::ui::components::rows::WideLists;
 use crate::ui::components::toast::{ToastMessage, toast};
 use crate::ui::home::screen::{HomeProps, home_screen};
@@ -36,7 +37,7 @@ use crate::ui::player::panel::{PANEL_WIDTH, now_playing_panel};
 use crate::ui::player::up_next::UpNextActions;
 use crate::ui::playlists::actions::PlaylistActions;
 use crate::ui::playlists::overlays::playlist_overlays;
-use crate::ui::sidebar::{SidebarActions, SidebarPlace, sidebar};
+use crate::ui::sidebar::{RAIL_WIDTH, SIDEBAR_WIDTH, SidebarActions, SidebarPlace, sidebar};
 use crate::ui::theme::{colors, motion};
 
 /// Room under the last row of every page.
@@ -295,7 +296,10 @@ pub fn main_screen(ui: &mut Ui, app: &Rc<App>, credentials: &Credentials, on_qui
                     let list: Rc<LazyState> = (*ui.remember(|| Rc::new(LazyState::new(0, 0)))).clone();
                     // The bar's corner light comes and goes with the bar.
                     let corner_light = ui.animate_float(if playing { 1.0 } else { 0.0 }, if playing { motion::fade_in(420, 0) } else { motion::fade_out(260) });
-                    sidebar(ui, &app.images, compact_sidebar, &place, &vm.playlists.get(), playing_list.as_deref(), &actions, &list, corner_light);
+                    // The page's width (the sidebar carries the page's glow on from its edge).
+                    let sidebar_width = if compact_sidebar { RAIL_WIDTH } else { SIDEBAR_WIDTH };
+                    let page_width = (width - sidebar_width - if docked && panel_open && playing { PANEL_WIDTH } else { 0.0 }).max(1.0);
+                    sidebar(ui, &app.images, compact_sidebar, &place, &vm.playlists.get(), playing_list.as_deref(), &actions, &list, corner_light, page_width);
                     ui.boxed(Modifier::new().weight(1.0).fill_max_height(), Align::TOP_START, |ui| {
                         pages(ui, app, credentials, &vm, &player, &source, shuffle_starting, liked_ids.len() as i32, on_quit.clone());
                         // Narrow window: Now playing slides in over the page from the right.
@@ -388,6 +392,7 @@ fn pages(
     on_quit: Rc<dyn Fn()>,
 ) {
     let current = main.navigator.current();
+    page_light::set_showing(current.id);
     let last_move = Rc::new(Cell::new(main.navigator.last_move()));
     let scale = ui.scale();
     ui.box_with_constraints(Modifier::new().fill_max_size(), Align::TOP_START, |ui, c| {

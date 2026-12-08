@@ -17,9 +17,10 @@ use zui::paint::{Blend, Brush, Shape};
 use zui::ui::{LazyConfig, Ui};
 
 use crate::assets::Icon;
-use crate::ui::components::accent::{accent, vividness};
+use crate::ui::components::accent::accent;
 use crate::ui::components::buttons::{IconButton, icon_circle_button};
 use crate::ui::components::cover_art::{CoverOptions, cover_art};
+use crate::ui::components::page_light;
 use crate::ui::components::pressable::pressable;
 use crate::ui::images::Images;
 use crate::ui::navigation::{Route, Tab};
@@ -56,6 +57,7 @@ pub fn sidebar(
     actions: &SidebarActions,
     list: &Rc<LazyState>,
     corner_light: f32,
+    page_width: f32,
 ) {
     let scale = ui.scale();
     let glow = accent(ui);
@@ -65,10 +67,25 @@ pub fn sidebar(
         .background(colors::BLACK)
         .draw_behind(move |d| {
             let (w, h) = d.size;
-            // The page's light reaches over the top a little (it starts at the page's edge).
-            let top_reach = 320.0 * scale;
-            let top = Brush::radial(vec![glow.with_alpha(0.11 * (0.5 + 0.5 * vividness(glow))), Color::TRANSPARENT], Some(Point::new(w, 0.0)), top_reach);
-            d.rect_brush(&top, Rect::new(0.0, 0.0, w, h.min(top_reach)), Blend::SrcOver);
+            // The page's own glow carries on over the top: the same light from the same centre
+            // (out on the page), fading down the same way, so there's no edge between them.
+            for (light, alpha) in page_light::current() {
+                if alpha <= 0.002 {
+                    continue;
+                }
+                let (pw, gh) = (page_width * scale, (light.height * scale).min(h));
+                let c = light.color.with_alpha(1.0);
+                let area = Rect::new(0.0, 0.0, w, gh);
+                // At strength 1 (drawn at the page's strength): one image per look.
+                let fills = [
+                    Brush::radial(vec![c, c.with_alpha(0.3), Color::TRANSPARENT], Some(Point::new(w + pw * 0.12, light.height * scale * 0.02)), pw * 1.15),
+                    Brush::vertical(vec![Color::TRANSPARENT, colors::BLACK], light.height * scale * 0.55, light.height * scale),
+                ]
+                .map(|b| (area, b.resolve(w, gh)));
+                if let Some(image) = zui::paint::fills_image(w, gh, &fills) {
+                    d.image(image, area, 0.0, alpha.min(1.0));
+                }
+            }
             // The player bar's cover light, carried on up from below: one light round the corner.
             if corner_light > 0.0 {
                 let center = Point::new(CORNER_GLOW_X * scale, h + BAR_HEIGHT * scale / 2.0);

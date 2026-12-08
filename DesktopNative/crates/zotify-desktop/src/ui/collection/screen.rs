@@ -22,6 +22,7 @@ use crate::ui::components::accent::{Accents, accent, artwork_accent, vividness};
 use crate::ui::components::buttons::{primary_button, round_glass_button, shuffle_button};
 use crate::ui::components::chrome::{SCREEN_GUTTER, ambient_glow, compact_top_bar};
 use crate::ui::components::cover_art::{CoverOptions, cover_art};
+use crate::ui::components::page_light::{self, PageLight};
 use crate::ui::components::pointer::remember_anchor;
 use crate::ui::components::pressable::pressable;
 use crate::ui::components::rows::{album_tile, genre_color, song_row};
@@ -83,13 +84,16 @@ pub fn collection_screen(ui: &mut Ui, images: &Rc<Images>, accents: &Rc<Accents>
 
     ui.boxed(Modifier::new().fill_max_size().background(colors::BLACK), Align::TOP_START, |ui| {
         let ls = list_state.clone();
+        let strength = 0.5 * (0.45 + 0.55 * vividness(accent));
+        let page = page_light::page_of(ui);
         ambient_glow(
             ui,
             accent,
-            0.5 * (0.45 + 0.55 * vividness(accent)),
+            strength,
             Modifier::new().fill_max_width().height(560.0).graphics_layer(move |l, _| {
                 let alpha = if ls.first_visible_index() > 0 { 0.0 } else { 1.0 - ls.first_visible_offset() as f32 / (collapse_at * 1.6) };
                 l.alpha = alpha.clamp(0.0, 1.0);
+                page_light::publish(page, PageLight { color: accent, strength: strength * l.alpha, height: 560.0 });
             }),
         );
 
