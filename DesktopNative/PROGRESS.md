@@ -263,7 +263,7 @@ bug list.
   clock, before → after: slide to Liked 70 → 5 ms; tab to Library 19 → 4–5 ms; tab to Home
   28 → 6–8 ms; panel hide/show 33–37 → 19 ms (the page reflows each frame: still over 8 ms).
   Pixels compared with the previous build: within 24 levels on anti-aliased corner pixels.
-- **Wheel glide**: 380 ms on linear-out-slow-in per notch (was ≤ 100 ms linear), retargeting
+- **Wheel glide**: 380 ms (600 ms since the next pass) on linear-out-slow-in per notch (was ≤ 100 ms linear), retargeting
   from where it is; touchpad steps still direct. **Shelves**: arrows gone; drag with a 6 dp
   slop (a smaller move is still a click), velocity tracker, `LazyState::fling` on release.
 - **Playlist ⋯** beside Play/Shuffle (`round_glass_button`), also on an empty playlist.
@@ -274,3 +274,21 @@ bug list.
   on Home 36 MB, 0.02–0.03 % CPU. Cold start 48–52 ms (full clock).
 - Tests: 70 unit tests, all passing (new: blends against exact maths, scaled copy edges,
   rounded corners, rect subtraction, bounded stacks).
+
+## 2026-12-08 (late): second hand-test list
+
+- **Albums flicker** (Library → Albums, scrolling): `LazyNode::plan` counted each grid tile as a
+  whole line, so a frame built about a fifth of the tiles needed and layout asked for the
+  rest pass after pass (two extra passes every frame); past the engine's four passes the
+  frame was recorded empty. Planning now divides a tile's size by the columns (kept from the
+  last layout). Tour: 14 scrolls through four pages of albums, 0 empty frames, every frame a
+  clean shift (was: three empty frames at each page load). Also older than the cached layers.
+- **Home is always Home**: leaving the Home tab lets its pages go (`Navigator::select`), so
+  Home from Library (or Esc from Library's root) shows the Home page. Library keeps its pages.
+- **Wheel glide** 380 → 600 ms (same curve).
+- **Glow**: the bar's cover light is brighter (0.2 → 0.3 × vividness term, reach 340 dp) and
+  the sidebar draws the same radial from the same centre (below its bottom edge), so one light
+  wraps the bottom-left corner; it fades with the bar. A faint wash at the sidebar's top right
+  carries the page's ambient glow across. Slides and tab switches cost the same per frame.
+- Tours: `scrollat X Y DY`.
+
