@@ -147,10 +147,6 @@ impl IconButton {
         self.icon_size = icon_size;
         self
     }
-    pub fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
-        self
-    }
     pub fn tint(mut self, tint: Color) -> Self {
         self.tint = tint;
         self
