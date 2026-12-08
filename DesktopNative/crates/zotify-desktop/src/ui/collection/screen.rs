@@ -20,7 +20,7 @@ use crate::assets::Icon;
 use crate::ui::collection::view_model::{CollectionHeader, CollectionKind, CollectionViewModel};
 use crate::ui::components::accent::{Accents, accent, artwork_accent, vividness};
 use crate::ui::components::buttons::{primary_button, round_glass_button, shuffle_button};
-use crate::ui::components::chrome::{SCREEN_GUTTER, ambient_glow, compact_top_bar};
+use crate::ui::components::chrome::{SCREEN_GUTTER, ambient_glow};
 use crate::ui::components::cover_art::{CoverOptions, cover_art};
 use crate::ui::components::page_light::{self, PageLight};
 use crate::ui::components::pointer::remember_anchor;
@@ -54,8 +54,6 @@ pub fn collection_screen(ui: &mut Ui, images: &Rc<Images>, accents: &Rc<Accents>
     let state = vm.state.get();
     let header = state.header.clone();
     let list_state: Rc<LazyState> = (*kept(ui, "collection.list", || Rc::new(LazyState::new(0, 0)))).clone();
-    let scale = ui.scale();
-    let collapse_at = 300.0 * scale;
 
     // Genre pages load more songs as you scroll.
     {
@@ -66,7 +64,6 @@ pub fn collection_screen(ui: &mut Ui, images: &Rc<Images>, accents: &Rc<Accents>
             ui.side_effect(move || v.load_more());
         }
     }
-    let collapsed = list_state.first_visible_index() > 0 || list_state.first_visible_offset() as f32 > collapse_at;
 
     // The page takes its colour from the art (or, for a genre, the genre's colour). A playlist
     // (and Liked Songs) glows in the playing song's colour instead, like Home.
@@ -82,19 +79,10 @@ pub fn collection_screen(ui: &mut Ui, images: &Rc<Images>, accents: &Rc<Accents>
     };
 
     ui.boxed(Modifier::new().fill_max_size().background(colors::BLACK), Align::TOP_START, |ui| {
-        let ls = list_state.clone();
+        // The glow stays put while the page scrolls under it (the sidebar's share too).
         let strength = 0.5 * (0.45 + 0.55 * vividness(accent));
-        let page = page_light::page_of(ui);
-        ambient_glow(
-            ui,
-            accent,
-            strength,
-            Modifier::new().fill_max_width().height(560.0).graphics_layer(move |l, _| {
-                let alpha = if ls.first_visible_index() > 0 { 0.0 } else { 1.0 - ls.first_visible_offset() as f32 / (collapse_at * 1.6) };
-                l.alpha = alpha.clamp(0.0, 1.0);
-                page_light::publish(page, PageLight { color: accent, strength: strength * l.alpha, height: 560.0 });
-            }),
-        );
+        ambient_glow(ui, accent, strength, Modifier::new().fill_max_width().height(560.0));
+        page_light::publish(page_light::page_of(ui), PageLight { color: accent, strength, height: 560.0 });
 
         let config = LazyConfig::column(&list_state).padding(PaddingValues { start: 0.0, top: 56.0, end: 0.0, bottom: p.bottom_padding });
         let images2 = images.clone();
@@ -225,8 +213,6 @@ pub fn collection_screen(ui: &mut Ui, images: &Rc<Images>, accents: &Rc<Accents>
                 });
             }
         });
-
-        compact_top_bar(ui, header.as_ref().map(|h| h.title.as_str()).unwrap_or(""), collapsed && header.is_some());
     });
 }
 

@@ -15,7 +15,7 @@ use zui::ui::{LazyConfig, LazyScope, Ui};
 
 use crate::assets::Icon;
 use crate::ui::components::accent::accent;
-use crate::ui::components::chrome::{SCREEN_GUTTER, ambient_glow, compact_top_bar, large_title};
+use crate::ui::components::chrome::{SCREEN_GUTTER, ambient_glow, large_title};
 use crate::ui::components::fields::search_field;
 use crate::ui::components::page_light::{self, PageLight};
 use crate::ui::components::rows::{MediaRowOptions, album_tile, filter_pill, genre_card, media_row, row_surface, song_count};
@@ -67,7 +67,6 @@ pub fn library_screen(ui: &mut Ui, images: &Rc<Images>, vm: &Rc<LibraryViewModel
             ui.side_effect(move || a.load_more());
         }
     }
-    let collapsed = grid.first_visible_index() >= 2;
     let artist_query = vm.artist_search.get().trim().to_string();
     // Scrolling the list puts the text cursor away.
     if grid.is_scroll_in_progress() && vm.artist_search.is_focused() {
@@ -107,8 +106,6 @@ pub fn library_screen(ui: &mut Ui, images: &Rc<Images>, vm: &Rc<LibraryViewModel
             }
             section_content(scope, &images, vm, section, artist_query, p);
         });
-
-        compact_top_bar(ui, "Library", collapsed);
     });
 }
 

@@ -5,7 +5,7 @@ use zui::Color;
 use zui::geom::{Point, Rect};
 use zui::modifier::{Align, Arrangement, Modifier};
 use zui::paint::{Blend, Brush, Fill};
-use zui::transition::{Change, ContentTransform, SizeTransform, Visibility};
+use zui::transition::{Change, ContentTransform, SizeTransform};
 use zui::ui::{Ui, hash_key};
 
 use crate::ui::theme::{colors, motion, typography};
@@ -44,36 +44,6 @@ pub fn ambient_glow_modifier(modifier: Modifier, color: Color, strength: f32) ->
 #[track_caller]
 pub fn ambient_glow(ui: &mut Ui, color: Color, strength: f32, modifier: Modifier) {
     ui.leaf(ambient_glow_modifier(modifier, color, strength));
-}
-
-/// A small title bar that fades in once the big title has scrolled away, its title rising into
-/// place as the big one leaves.
-#[track_caller]
-pub fn compact_top_bar(ui: &mut Ui, title: &str, visible: bool) {
-    let title = title.to_string();
-    let bar = ui.remember(|| Visibility::new(visible));
-    bar.set(visible, &Change::none().fade(motion::fade_in(220, 0)), &Change::none().fade(motion::fade_out(180)));
-    // animateEnterExit: the title rises in whenever the bar comes in (not when it was there
-    // from the start).
-    let title_from = bar.is_idle() && visible;
-    ui.visibility_node(&bar, Modifier::new(), move |ui| {
-        ui.column(Modifier::new().fill_max_width().background(colors::BLACK.with_alpha(0.94)), Arrangement::Start, Align::TOP_START, |ui| {
-            ui.boxed(Modifier::new().fill_max_width().height(52.0), Align::CENTER, |ui| {
-                let settle = motion::settle().with_threshold(1.0);
-                ui.animated_visibility_from(
-                    title_from,
-                    visible,
-                    &Change::none().slide_v(settle, |h| h / 2).fade(motion::fade_in(260, 40)),
-                    &Change::none().slide_v(settle, |h| h / 3).fade(motion::fade_out(120)),
-                    Modifier::new().padding_h(64.0),
-                    |ui| {
-                        ui.text_line(title.as_str(), typography::TITLE_SMALL, colors::TEXT_PRIMARY, Modifier::new());
-                    },
-                );
-            });
-            ui.leaf(Modifier::new().fill_max_width().height(1.0).background(colors::HAIRLINE));
-        });
-    });
 }
 
 /// A page's large title, an optional line below (a song count) and an optional [trailing] item

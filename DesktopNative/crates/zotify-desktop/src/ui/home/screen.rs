@@ -16,7 +16,7 @@ use crate::assets::Icon;
 use crate::ui::back::back_handler;
 use crate::ui::components::accent::{accent, vividness};
 use crate::ui::components::buttons::shuffle_button;
-use crate::ui::components::chrome::{SCREEN_GUTTER, ambient_glow, compact_top_bar, large_title};
+use crate::ui::components::chrome::{SCREEN_GUTTER, ambient_glow, large_title};
 use crate::ui::components::fields::search_field;
 use crate::ui::components::page_light::{self, PageLight};
 use crate::ui::components::rows::{WideLists, album_tile, section_title, song_row};
@@ -120,30 +120,16 @@ pub fn home_screen(ui: &mut Ui, images: &Rc<Images>, vm: &Rc<HomeViewModel>, p: 
     }
 
     let list_bottom = (0.0f32 + 16.0).max(p.bottom_padding);
-    // Collapse to a compact top bar once the big title scrolls away.
-    let collapsed = list_state.first_visible_index() >= 1;
     // The shuffle button is about the whole library: it's "on" while that's what's shuffling.
     let shuffle_on = p.player.shuffle && matches!(p.source, QueueSource::Library { genre: None, .. }) && p.player.now_playing.is_some();
 
     ui.boxed(Modifier::new().fill_max_size().background(colors::BLACK), Align::TOP_START, |ui| {
         let accent = accent(ui);
-        let ls = list_state.clone();
-        // Vivid covers get a stronger wash; muted ones stay subtle so it never looks muddy.
+        // Vivid covers get a stronger wash; muted ones stay subtle so it never looks muddy. It
+        // stays put while the page scrolls under it (and so does the sidebar's share of it).
         let strength = (if p.player.now_playing.is_some() { 0.40 } else { 0.18 }) * (0.45 + 0.55 * vividness(accent));
-        let page = page_light::page_of(ui);
-        ambient_glow(
-            ui,
-            accent,
-            strength,
-            Modifier::new().fill_max_width().height(460.0).graphics_layer(move |l, _| {
-                // The glow fades as you scroll down.
-                let first = ls.first_visible_index();
-                // firstVisibleItemScrollOffset is in pixels, as in the Kotlin formula.
-                let alpha = if first > 1 { 0.0 } else { 1.0 - (first as f32 * 300.0 + ls.first_visible_offset() as f32) / 700.0 };
-                l.alpha = alpha.clamp(0.0, 1.0);
-                page_light::publish(page, PageLight { color: accent, strength: strength * l.alpha, height: 460.0 });
-            }),
-        );
+        ambient_glow(ui, accent, strength, Modifier::new().fill_max_width().height(460.0));
+        page_light::publish(page_light::page_of(ui), PageLight { color: accent, strength, height: 460.0 });
 
         let config = LazyConfig::column(&list_state).padding(PaddingValues { start: 0.0, top: 0.0, end: 0.0, bottom: list_bottom });
         let shelves = vm.shelves.get();
@@ -307,7 +293,5 @@ pub fn home_screen(ui: &mut Ui, images: &Rc<Images>, vm: &Rc<HomeViewModel>, p: 
                 }
             }
         });
-
-        compact_top_bar(ui, "Home", collapsed);
     });
 }
