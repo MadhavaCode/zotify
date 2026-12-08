@@ -24,7 +24,7 @@ what you're listening to between your phone and your laptop as you go.
 | | |
 |---|---|
 | 📱 **[AndroidApp/](AndroidApp/)** | The phone app: Jetpack Compose + Media3. Home shelves, library, player card with Up next, offline downloads, a home-screen widget. See its [README](AndroidApp/README.md). |
-| 💻 **[DesktopNative/](DesktopNative/)** | The laptop app, in Rust: the same look in a desktop layout, drawn by a small Compose-like engine, with libmpv audio and media keys over MPRIS. One small binary, no runtime. See its [README](DesktopNative/README.md). |
+| 💻 **[DesktopNative/](DesktopNative/)** | The laptop app, in Rust: the same look in a desktop layout, drawn by a small Compose-like engine, with libmpv audio, media keys over MPRIS and a tray icon while it plays in the background. One small binary, no runtime. See its [README](DesktopNative/README.md). |
 | 🗂️ **[DesktopApp/](DesktopApp/)** | The first laptop app, in Compose Desktop. The Rust app was ported from it screen by screen and replaced it; it stays as the reference, and its tests drive both. See its [README](DesktopApp/README.md). |
 
 The desktop code started as a copy of the phone's, with the same names, so the apps are easy to

@@ -350,3 +350,51 @@ bug list.
   strength change still eases), another page cross-fades. Unit tests drive the frame clock
   through a 40-frame colour change (full strength every frame) and a page change.
 
+## 2026-12-08 (night): transitions without black, Zotify in the tray
+
+- **Tab switches cross-fade** (`ContentTransform::cross_fade`, `motion::cross_fade`: 280 ms,
+  linear-out-slow-in). Before, the old page faded out in 90 ms and the new one faded in after
+  it, so the page went nearly black in between: recorded frame by frame (tour `record`), the
+  page's top-left went 61 → 11 → 30 on Home → Library. Now the new page fades in over the old,
+  which stays whole underneath until it's covered; pages are opaque images, so each frame is
+  old × (1 − a) + new × a, exactly (61 → 30 smoothly, never below the darker page). The 0.97
+  scale-in is gone (a smaller new page would show the old one round its edges). zui:
+  `Visibility.mix` (each content's cross-fade share, times its fade); on a new target the
+  target eases to 1 where it's drawn, anything drawn over it to 0, anything under it stays: so
+  turning round mid-way, or a third page mid-way, carries on from the mix on screen with no
+  jump. Unit tests read the pixels of red/green/blue pages every frame (never darker, no
+  jumps, the old page released at the end).
+- **The sidebar's glow follows the pages exactly** (`page_light` rewritten): each page on
+  screen registers with its `ContentLayer` (zui: provided to each AnimatedContent content: its
+  place in the drawing order, and how much it covers what's under it = cross-fade share ×
+  how far it has slid in) and publishes its light. The sidebar draws each light over black
+  (opaque, at its strength) at that cover, bottom first: the same mix as the pages, so a tab
+  cross-fade blends the sidebar from one colour to the other in step with the page, and a
+  slide blends it as the new page covers the old. No timer of its own any more (the old 320 ms
+  eased fade, drawn with plain alpha over the other light, dipped a little mid-way and drifted
+  from the page). A page's own light changing (song change, play starting) shows at once, as
+  on the page. Alphas are rounded to the 1/256 steps images are blended in, so a slide's long
+  spring tail doesn't repaint the sidebar for nothing. At rest the sidebar looks as before
+  (within 3 of 255).
+- **Slides** keep their motion (the old page drifts back and dims to 0.25 under the new one):
+  the page's top-left dims to about 75 % for a few frames as the new page covers it; it doesn't
+  pass through black.
+- **Frame cost** (1920×1080, 144 Hz pacing, quick build, CPU capped at 30 % with a game
+  running, so only relative): tab switch 4.3–5.7 ms (as before); slides, medians of 6
+  alternating runs against the previous build: forward 8.34 vs 8.30 ms, back 4.76 vs 4.71 ms.
+- **Tray** (`system/tray.rs`): a StatusNotifierItem on the MPRIS connection (`/StatusNotifierItem`),
+  registered with `org.kde.StatusNotifierWatcher` by the connection's unique name, and again
+  whenever a watcher starts (a `NameOwnerChanged` match rule for the watcher's name only, so
+  nothing else wakes the D-Bus thread). Id and Title are the desktop entry's name
+  (`zotify-desktop`), never just "Zotify": trays that close apps by name match loosely against
+  window titles and processes, and other windows' titles contain "Zotify" (an editor open on
+  the project). Icon as pixmaps (16–128 px, made from the app icon when a tray asks), so it
+  shows the same in dev builds. Activate → open the window; SecondaryActivate → play/pause; no
+  menu (`/NO_DBUSMENU`). Gone when Zotify quits (the connection closes). `futures-core` (already
+  built as part of zbus) for its `Stream` trait. Tested live (ignored test
+  `in_the_tray_while_running`, dev names): listed by the running tray with id, 7 pixmaps and
+  Active status (the tray's log read every property, no warnings), 0 context switches on the
+  D-Bus threads over 5 s idle, a click → Raise, removed on quit.
+- Tours: `record NAME` / `record off` save every frame drawn as PPM; `frames` also reports the
+  pixels painted again. Tests: 82 (+2 ignored that need the bus or a tray).
+
