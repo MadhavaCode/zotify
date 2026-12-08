@@ -342,4 +342,11 @@ bug list.
   shifts line starts by the viewport): the last row ends whole above the bar, the top row may
   be cut. Horizontal lists (shelves) still rest with a tile at their start. Checked at that
   size: Home (single notches, back up, a burst), a playlist, the Albums grid.
+- **Sidebar glow on a song change**: the accent animates to the new cover's colour
+  (`artwork_accent`'s tween); `page_light` compared lights by colour, so every in-between
+  colour counted as another page and restarted the 320 ms cross-fade from ~0 each frame: the
+  sidebar's top glow sat near black until the colour settled, then faded in. Lights are now
+  told apart by page (entry id): the same page is followed at once in its current colour (a
+  strength change still eases), another page cross-fades. Unit tests drive the frame clock
+  through a 40-frame colour change (full strength every frame) and a page change.
 
