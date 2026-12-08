@@ -430,8 +430,12 @@ fn pages(
                             }
                         })
                     });
-                    ui.provide(shown.clone(), |ui| {
-                        page(ui, shown, app, credentials, main, player, source, shuffle_starting, liked_count, on_quit.clone());
+                    // Each page is kept as an image (on black: pages are never see-through),
+                    // so a slide or fade copies two images a frame instead of painting two pages.
+                    ui.boxed(Modifier::new().fill_max_size().cached_layer(true), Align::TOP_START, |ui| {
+                        ui.provide(shown.clone(), |ui| {
+                            page(ui, shown, app, credentials, main, player, source, shuffle_starting, liked_count, on_quit.clone());
+                        });
                     });
                 },
             );

@@ -365,10 +365,11 @@ impl Visibility {
             _ => (0, 0),
         };
         let (sx, sy) = self.slide.value();
+        let (sx, sy) = (sx.round() as i32, sy.round() as i32);
         // Compose centres content that doesn't fit the constraints.
         let cx = (w - size.0) / 2;
         let cy = (h - size.1) / 2;
-        ctx.place(0, ax + sx.round() as i32 + cx, ay + sy.round() as i32 + cy);
+        ctx.place_slid(0, ax + sx + cx, ay + sy + cy, (sx, sy));
         (w, h)
     }
 }

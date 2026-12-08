@@ -79,6 +79,8 @@ pub struct LazyState {
     pub(crate) laid_out_once: Cell<bool>,
     pub(crate) snapshots: RefCell<HashMap<Key, (Rc<Vec<Op>>, i32, i32, ItemAnimation)>>,
     pub(crate) disappearing: RefCell<Vec<Disappearing>>,
+    /// Items kept as images (they faded in, and stay images while they're drawn).
+    pub(crate) cached_items: RefCell<HashSet<Key>>,
     scroll_anim: RefCell<Option<Rc<Anim>>>,
     scroll_job: RefCell<Option<zrt::rt::Job>>,
     scroll_target: Cell<f32>,
@@ -111,6 +113,7 @@ impl LazyState {
             laid_out_once: Cell::new(false),
             snapshots: RefCell::new(HashMap::new()),
             disappearing: RefCell::new(Vec::new()),
+            cached_items: RefCell::new(HashSet::new()),
             scroll_anim: RefCell::new(None),
             scroll_job: RefCell::new(None),
             scroll_target: Cell::new(0.0),

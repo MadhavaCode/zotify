@@ -79,6 +79,13 @@ impl CustomLayout<'_> {
             self.tree.nodes[id].pos = (x, y);
         }
     }
+    /// Places a child [slide] px away from where it rests (a transition sliding it).
+    pub fn place_slid(&mut self, index: usize, x: i32, y: i32, slide: (i32, i32)) {
+        if let Some(id) = self.children.get(index).copied() {
+            self.tree.nodes[id].pos = (x, y);
+            self.tree.nodes[id].slide = slide;
+        }
+    }
     pub fn scale(&self) -> f32 {
         self.tree.scale
     }
@@ -124,6 +131,8 @@ pub struct Node {
     pub size: (i32, i32),
     /// Relative to the parent's content origin.
     pub pos: (i32, i32),
+    /// How much of [pos] is a transition sliding it away from where it rests.
+    pub slide: (i32, i32),
     /// For each modifier: the rect it works on (node-local).
     pub rects: Vec<IRect>,
     /// Where the content and children go (node-local).
@@ -142,6 +151,7 @@ impl Node {
             parent,
             size: (0, 0),
             pos: (0, 0),
+            slide: (0, 0),
             rects: Vec::new(),
             content: IRect::ZERO,
             paragraph: None,

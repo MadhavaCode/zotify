@@ -205,6 +205,9 @@ struct Frame {
     offset: (f32, f32),
     clip: Rect,
     path: Rc<[u64]>,
+    /// How far transitions have slid this frame's content from where it rests (since the
+    /// nearest cached layer).
+    slide: (f32, f32),
 }
 
 impl Frame {
@@ -241,7 +244,13 @@ impl Recorder {
         if tree.nodes.is_empty() {
             return;
         }
-        let frame = Frame { layer_to_window: Transform::identity(), offset: (0.0, 0.0), clip: Rect::new(0.0, 0.0, w, h), path: Rc::from(Vec::<u64>::new()) };
+        let frame = Frame {
+            layer_to_window: Transform::identity(),
+            offset: (0.0, 0.0),
+            clip: Rect::new(0.0, 0.0, w, h),
+            path: Rc::from(Vec::<u64>::new()),
+            slide: (0.0, 0.0),
+        };
         self.node(tree, root, &frame);
     }
 
@@ -254,6 +263,7 @@ impl Recorder {
             offset: (parent.offset.0 + node.pos.0 as f32, parent.offset.1 + node.pos.1 as f32),
             clip: parent.clip,
             path: Rc::from(path),
+            slide: (parent.slide.0 + node.slide.0 as f32, parent.slide.1 + node.slide.1 as f32),
         };
         self.mods(tree, id, 0, &frame);
     }
@@ -320,7 +330,7 @@ impl Recorder {
                     // The layer's shadow: under its content, with its transform, never clipped.
                     let key = self.next_key(node.key);
                     let t = Transform::from_translate(0.0, 0.0).pre_concat(local_t);
-                    self.list.push(key, Op::Push(Box::new(Layer { transform: t, alpha: v.alpha.min(1.0), clip: None, offscreen: false })));
+                    self.list.push(key, Op::Push(Box::new(Layer { transform: t, alpha: v.alpha.min(1.0), ..Layer::identity() })));
                     let key = self.next_key(node.key);
                     self.list.push(
                         key,
@@ -328,6 +338,31 @@ impl Recorder {
                     );
                     let key = self.next_key(node.key);
                     self.list.push(key, Op::Pop);
+                }
+                if v.cache && rect.w >= 1.0 && rect.h >= 1.0 {
+                    // Kept as an image: the content is recorded from the layer's own origin, so
+                    // it stays the same however the layer moves; the transform places it.
+                    let pivot = (v.origin.0 * rect.w, v.origin.1 * rect.h);
+                    let t = Transform::from_translate(local.x, local.y)
+                        .pre_translate(pivot.0 + v.translation_x, pivot.1 + v.translation_y)
+                        .pre_scale(v.scale_x, v.scale_y)
+                        .pre_translate(-pivot.0, -pivot.1);
+                    let own = Rect::new(0.0, 0.0, rect.w, rect.h);
+                    let clip = if v.clip { Some((own, radii)) } else { None };
+                    let slid = (frame.slide.0.round() as i32, frame.slide.1.round() as i32);
+                    let cache = crate::paint::CacheSpec { w: rect.w.ceil() as u32, h: rect.h.ceil() as u32, opaque: v.opaque, pad: 0, slid };
+                    let key = self.next_key(node.key);
+                    self.list.push(key, Op::Push(Box::new(Layer { transform: t, alpha: v.alpha.min(1.0), clip, offscreen: false, cache: Some(cache) })));
+                    let window_t = frame.layer_to_window.pre_concat(t);
+                    let mut clip_w = frame.clip;
+                    if v.clip {
+                        clip_w = clip_w.intersect(&crate::paint::map_rect(&window_t, &own));
+                    }
+                    let inner = Frame { layer_to_window: window_t, offset: (-rect.x, -rect.y), clip: clip_w, path: frame.path.clone(), slide: (0.0, 0.0) };
+                    self.mods(tree, id, i + 1, &inner);
+                    let key = self.next_key(node.key);
+                    self.list.push(key, Op::Pop);
+                    return;
                 }
                 let clip = if v.clip { Some((local, radii)) } else { None };
                 let plain = v.alpha >= 1.0 && !v.offscreen && clip.is_none() && is_identity(&local_t);
@@ -339,13 +374,13 @@ impl Recorder {
                 // The layer works in the current layer frame; inside, offsets restart at its
                 // origin (the transform carries them).
                 let t = Transform::from_translate(0.0, 0.0).pre_concat(local_t);
-                self.list.push(key, Op::Push(Box::new(Layer { transform: t, alpha: v.alpha.min(1.0), clip, offscreen: v.offscreen })));
+                self.list.push(key, Op::Push(Box::new(Layer { transform: t, alpha: v.alpha.min(1.0), clip, offscreen: v.offscreen, cache: None })));
                 let window_t = frame.layer_to_window.pre_concat(t);
                 let mut clip_w = frame.clip;
                 if let Some((r, _)) = clip {
                     clip_w = clip_w.intersect(&crate::paint::map_rect(&window_t, &r));
                 }
-                let inner = Frame { layer_to_window: window_t, offset: frame.offset, clip: clip_w, path: frame.path.clone() };
+                let inner = Frame { layer_to_window: window_t, offset: frame.offset, clip: clip_w, path: frame.path.clone(), slide: frame.slide };
                 self.mods(tree, id, i + 1, &inner);
                 let key = self.next_key(node.key);
                 self.list.push(key, Op::Pop);
@@ -438,7 +473,8 @@ impl Recorder {
             Kind::Image(spec) => self.image(node.key, spec, c),
             Kind::Lazy(lazy) => self.lazy(tree, id, lazy, frame, c),
             _ => {
-                let child_frame = Frame { layer_to_window: frame.layer_to_window, offset: (c.x, c.y), clip: frame.clip, path: frame.path.clone() };
+                let child_frame =
+                    Frame { layer_to_window: frame.layer_to_window, offset: (c.x, c.y), clip: frame.clip, path: frame.path.clone(), slide: frame.slide };
                 let mut children: Vec<NodeId> = node.children.clone();
                 // zIndex: stable sort, higher drawn later.
                 if children.iter().any(|ch| tree.nodes[*ch].modifier.z_of() != 0.0) {
@@ -521,6 +557,7 @@ impl Recorder {
         if items.iter().any(|(_, child)| z(child) != 0.0) {
             items.sort_by(|a, b| z(&a.1).partial_cmp(&z(&b.1)).unwrap_or(std::cmp::Ordering::Equal));
         }
+        let mut drawn = std::collections::HashSet::new();
         for (index, child) in items.iter() {
             let Some((alpha, shift)) = placed.get(child).copied() else {
                 continue;
@@ -530,13 +567,30 @@ impl Recorder {
             let y = c.y + ch.pos.1 as f32 + shift.1;
             let t = Transform::from_translate(x, y);
             let k = self.next_key(ch.key);
-            self.list.push(k, Op::Push(Box::new(Layer { transform: t, alpha, ..Layer::identity() })));
+            // An item that fades (arriving, as rows do when a page's songs come in) is kept as
+            // an image from then on while it's drawn: each frame copies it at its alpha, and
+            // the fade's end changes nothing on screen.
+            let item_key = lazy.keys.get(*index).copied().unwrap_or(*index as u64);
+            if alpha < 1.0 {
+                state.cached_items.borrow_mut().insert(item_key);
+            }
+            drawn.insert(item_key);
+            let sticky = state.cached_items.borrow().contains(&item_key);
+            let cache = (sticky && ch.size.0 > 0 && ch.size.1 > 0).then(|| crate::paint::CacheSpec {
+                w: ch.size.0 as u32,
+                h: ch.size.1 as u32,
+                opaque: false,
+                pad: (ITEM_IMAGE_PAD * tree.scale).ceil() as u32,
+                slid: (frame.slide.0.round() as i32, frame.slide.1.round() as i32),
+            });
+            self.list.push(k, Op::Push(Box::new(Layer { transform: t, alpha, cache, ..Layer::identity() })));
             let start = self.list.ops.len();
             let inner = Frame {
                 layer_to_window: frame.layer_to_window.pre_concat(t),
                 offset: (-(ch.pos.0 as f32), -(ch.pos.1 as f32)),
                 clip: clip_w,
                 path: frame.path.clone(),
+                slide: if cache.is_some() { (0.0, 0.0) } else { frame.slide },
             };
             self.node(tree, *child, &inner);
             let end = self.list.ops.len();
@@ -553,6 +607,7 @@ impl Recorder {
             }
         }
         drop(placed);
+        state.cached_items.borrow_mut().retain(|k| drawn.contains(k));
         if !snapshots.is_empty() {
             let mut map = state.snapshots.borrow_mut();
             for (k, v) in snapshots {
@@ -579,6 +634,9 @@ impl Recorder {
         self.list.push(key, Op::Pop);
     }
 }
+
+/// Room (dp) kept around a lazy item's image for shadows drawn past its edges.
+const ITEM_IMAGE_PAD: f32 = 40.0;
 
 fn is_identity(t: &Transform) -> bool {
     t.sx == 1.0 && t.sy == 1.0 && t.kx == 0.0 && t.ky == 0.0 && t.tx == 0.0 && t.ty == 0.0

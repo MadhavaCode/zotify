@@ -327,12 +327,13 @@ thread_local! {
     static FILL_IMAGES: std::cell::RefCell<Vec<(u64, Rc<Image>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 /// How many painted fill images are kept: a page's and the one sliding over it.
-const FILL_IMAGES_KEPT: usize = 2;
+const FILL_IMAGES_KEPT: usize = 4;
 
 /// [fills] (each a rect and what fills it, in a w×h px area) painted once into an image, and
 /// the same image again while they stay the same. For big soft backgrounds drawn on every
 /// frame otherwise (a page's glow: three page-wide gradients under each scroll and slide);
-/// an image is a plain copy wherever it lands. The last two are kept until the window closes.
+/// an image is a plain copy wherever it lands. The last four are kept until the window closes
+/// (three glows can be on screen at once).
 pub fn fills_image(w: f32, h: f32, fills: &[(Rect, Fill)]) -> Option<Rc<Image>> {
     let (pw, ph) = (w.round() as u32, h.round() as u32);
     if pw == 0 || ph == 0 {
@@ -356,22 +357,84 @@ pub fn fills_image(w: f32, h: f32, fills: &[(Rect, Fill)]) -> Option<Rc<Image>> 
     if found.is_some() {
         return found;
     }
-    let mut pixmap = Pixmap::new(pw, ph)?;
-    let all = IRect::new(0, 0, pw as i32, ph as i32);
-    for (rect, fill) in fills {
-        if !crate::gradient::fill_rect(&mut pixmap, rect, fill, 1.0, &Transform::identity(), all)
-            && let (Some(paint), Some(r)) = (fill.to_paint(1.0), rect.to_skia())
-        {
-            pixmap.fill_rect(r, &paint, Transform::identity(), None);
-        }
-    }
-    let image = Image::new(pixmap);
+    let image = Image::new(paint_fills(pw, ph, fills)?);
     FILL_IMAGES.with(|kept| {
         let mut kept = kept.borrow_mut();
         kept.insert(0, (key, image.clone()));
         kept.truncate(FILL_IMAGES_KEPT);
     });
     Some(image)
+}
+
+/// A fill's parts, to hand to another thread (a Fill shares its stops through an Rc).
+#[derive(Clone)]
+enum SentFill {
+    Solid(Color),
+    Linear(Point, Point, Vec<(f32, Color)>),
+    Radial(Point, f32, Vec<(f32, Color)>),
+}
+
+impl SentFill {
+    fn of(fill: &Fill) -> SentFill {
+        match fill {
+            Fill::Solid(c) => SentFill::Solid(*c),
+            Fill::Linear { from, to, stops } => SentFill::Linear(*from, *to, stops.to_vec()),
+            Fill::Radial { center, radius, stops } => SentFill::Radial(*center, *radius, stops.to_vec()),
+        }
+    }
+    fn fill(&self) -> Fill {
+        match self {
+            SentFill::Solid(c) => Fill::Solid(*c),
+            SentFill::Linear(from, to, stops) => Fill::Linear { from: *from, to: *to, stops: Rc::from(stops.as_slice()) },
+            SentFill::Radial(center, radius, stops) => Fill::Radial { center: *center, radius: *radius, stops: Rc::from(stops.as_slice()) },
+        }
+    }
+}
+
+/// Paints [fills] into a new w×h image: in bands of rows on several threads (a page-wide
+/// glow is about a million pixels of three gradients: ~15 ms on one core, the first time a
+/// page shows, right as it starts sliding in).
+fn paint_fills(w: u32, h: u32, fills: &[(Rect, Fill)]) -> Option<Pixmap> {
+    let paint_band = |y0: u32, rows: u32, fills: &[(Rect, Fill)]| -> Option<Pixmap> {
+        let mut band = Pixmap::new(w, rows)?;
+        let to_band = Transform::from_translate(0.0, -(y0 as f32));
+        let all = IRect::new(0, 0, w as i32, rows as i32);
+        for (rect, fill) in fills {
+            if !crate::gradient::fill_rect(&mut band, rect, fill, 1.0, &to_band, all)
+                && let (Some(paint), Some(r)) = (fill.to_paint(1.0), rect.to_skia())
+            {
+                band.fill_rect(r, &paint, to_band, None);
+            }
+        }
+        Some(band)
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 6) as u32;
+    if threads == 1 || (w as u64 * h as u64) < 200_000 {
+        return paint_band(0, h, fills);
+    }
+    let rows = h.div_ceil(threads);
+    let sent: Vec<(Rect, SentFill)> = fills.iter().map(|(r, f)| (*r, SentFill::of(f))).collect();
+    let bands: Vec<Option<Vec<u8>>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads)
+            .map(|i| {
+                let (y0, sent) = (i * rows, &sent);
+                scope.spawn(move || {
+                    let n = rows.min(h.saturating_sub(y0));
+                    if n == 0 {
+                        return Some(Vec::new());
+                    }
+                    let fills: Vec<(Rect, Fill)> = sent.iter().map(|(r, f)| (*r, f.fill())).collect();
+                    paint_band(y0, n, &fills).map(|b| b.take())
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().ok().flatten()).collect()
+    });
+    let mut data = Vec::with_capacity(w as usize * h as usize * 4);
+    for band in bands {
+        data.extend_from_slice(&band?);
+    }
+    Pixmap::from_vec(data, tiny_skia::IntSize::from_wh(w, h)?)
 }
 
 /// Lets the kept fill images go (the window closed).
@@ -396,11 +459,30 @@ pub struct Layer {
     /// Draw into an offscreen buffer first (CompositingStrategy.Offscreen, or needed for a
     /// rounded clip / blending children).
     pub offscreen: bool,
+    /// Kept as an image between frames (see [CacheSpec]).
+    pub cache: Option<CacheSpec>,
+}
+
+/// A layer kept as an image between frames, as a compositor keeps a window: its content is
+/// painted into its own image (local px, from the layer's origin), which repaints only what
+/// changed inside; moving or fading the layer only copies the image. [opaque]: the content
+/// covers its whole area (painted over black), so what's under it needn't be painted. [pad]:
+/// up to how many px around the area the image also keeps, where the content draws past its
+/// edges (shadows); 0 clips the content to the area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CacheSpec {
+    pub w: u32,
+    pub h: u32,
+    pub opaque: bool,
+    pub pad: u32,
+    /// How far (parent px) a transition has slid it from where it rests: its content is lit
+    /// from there, so its shadows don't change (repaint) while it slides.
+    pub slid: (i32, i32),
 }
 
 impl Layer {
     pub fn identity() -> Layer {
-        Layer { transform: Transform::identity(), alpha: 1.0, clip: None, offscreen: false }
+        Layer { transform: Transform::identity(), alpha: 1.0, clip: None, offscreen: false, cache: None }
     }
 }
 
@@ -578,6 +660,11 @@ impl Op {
                     h.radii(radii);
                 }
                 h.u(layer.offscreen as u64);
+                if let Some(c) = layer.cache {
+                    h.u(((c.w as u64) << 32) | c.h as u64);
+                    h.u(1 + c.opaque as u64 + ((c.pad as u64) << 8));
+                    h.u((((c.slid.0 as u32) as u64) << 32) | (c.slid.1 as u32) as u64);
+                }
             }
             Op::Pop => h.u(17),
         }

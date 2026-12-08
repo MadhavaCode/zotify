@@ -57,6 +57,11 @@ pub struct LayerValues {
     pub offscreen: bool,
     /// shadowElevation (dp): a shadow of [shape] under the layer, moved and scaled with it.
     pub shadow_elevation: f32,
+    /// Kept as an image between frames (paint::CacheSpec): for big content that moves or
+    /// fades as a whole (a page sliding), so a frame copies it instead of painting it again.
+    pub cache: bool,
+    /// With [cache]: the content covers its whole area (painted over black).
+    pub opaque: bool,
 }
 
 impl Default for LayerValues {
@@ -72,6 +77,8 @@ impl Default for LayerValues {
             shape: Shape::Rect,
             offscreen: false,
             shadow_elevation: 0.0,
+            cache: false,
+            opaque: false,
         }
     }
 }
@@ -431,6 +438,14 @@ impl Modifier {
     }
     pub fn graphics_layer(self, f: impl Fn(&mut LayerValues, (f32, f32)) + 'static) -> Modifier {
         self.push(Mod::Layer(Rc::new(f)))
+    }
+    /// Keeps what's inside as an image between frames (LayerValues::cache): moving or fading
+    /// it then copies the image instead of painting it again. [opaque]: it covers its area.
+    pub fn cached_layer(self, opaque: bool) -> Modifier {
+        self.push(Mod::Layer(Rc::new(move |l: &mut LayerValues, _| {
+            l.cache = true;
+            l.opaque = opaque;
+        })))
     }
     pub fn alpha(self, alpha: f32) -> Modifier {
         self.push(Mod::Layer(Rc::new(move |l: &mut LayerValues, _| l.alpha = alpha)))
