@@ -77,6 +77,16 @@ pub fn release(scope: Scope) -> Released {
     released
 }
 
+/// This process's anonymous memory in RAM (kB: heap, stacks, buffers), None if unknown.
+pub fn anon_kb() -> Option<u64> {
+    status_field(&fs::read_to_string("/proc/self/status").ok()?, "RssAnon:")
+}
+
+/// A "Name:   123 kB" line's number from /proc/…/status.
+fn status_field(status: &str, name: &str) -> Option<u64> {
+    status.lines().find_map(|line| line.strip_prefix(name))?.split_whitespace().next()?.parse().ok()
+}
+
 /// Private read-only mappings of real files: ((start, end), resident kB, anonymous kB, path).
 fn clean_file_mappings(smaps: &str) -> Vec<((usize, usize), u64, u64, String)> {
     let mut found = Vec::new();
@@ -156,6 +166,15 @@ Anonymous:             0 kB
 Rss:                   8 kB
 Anonymous:             0 kB
 ";
+
+    #[test]
+    fn reads_status_fields() {
+        let status = "Name:\tzotify-desktop\nVmRSS:\t   15580 kB\nRssAnon:\t   11220 kB\nRssFile:\t    4360 kB\n";
+        assert_eq!(status_field(status, "RssAnon:"), Some(11220));
+        assert_eq!(status_field(status, "RssFile:"), Some(4360));
+        assert_eq!(status_field(status, "RssShmem:"), None);
+        assert!(anon_kb().is_some_and(|kb| kb > 0));
+    }
 
     #[test]
     fn only_clean_read_only_file_mappings() {
