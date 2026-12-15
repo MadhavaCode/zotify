@@ -441,7 +441,9 @@ fn pages(
                     });
                     // Each page is kept as an image (on black: pages are never see-through),
                     // so a slide or fade copies two images a frame instead of painting two pages.
-                    ui.boxed(Modifier::new().fill_max_size().cached_layer(true), Align::TOP_START, |ui| {
+                    // Off screen, only pages you can go back to keep theirs.
+                    zui::render::keep_layers_of(main.navigator.page_ids());
+                    ui.boxed(Modifier::new().fill_max_size().cached_layer_of(true, shown.id), Align::TOP_START, |ui| {
                         ui.provide(shown.clone(), |ui| {
                             page(ui, shown, app, credentials, main, player, source, shuffle_starting, liked_count, on_quit.clone());
                         });

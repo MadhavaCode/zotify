@@ -23,6 +23,7 @@
 //!                      frame); `record off` stops
 //!   close | open       as closing the window (everything it lets go, let go) and opening it
 //!   mem LABEL          prints the process's memory (resident, anonymous, file-backed)
+//!   trim               gives the allocator's free memory back (malloc_trim)
 //!   quit
 //! Safety: quits after 2 minutes without a command, and if memory passes 2.5 GB.
 
@@ -69,6 +70,8 @@ struct Tour {
     recording: Option<(String, u32)>,
     /// `close`: no window, so no frames.
     closed: bool,
+    /// As the window: what a burst of frames left behind goes once it's quiet.
+    quiet: crate::quiet::QuietTrim,
 }
 
 fn rss_bytes() -> u64 {
@@ -105,7 +108,9 @@ impl Tour {
                     let q = quit.clone();
                     ui::root::zotify_root(u, &app, Rc::new(move || q.set(true)));
                 });
-                self.painted_px += damage.iter().map(|r| r.w.max(0) as u64 * r.h.max(0) as u64).sum::<u64>();
+                let painted = damage.iter().map(|r| r.w.max(0) as u64 * r.h.max(0) as u64).sum::<u64>();
+                self.painted_px += painted;
+                self.quiet.frame_done(painted as i64, w as i64 * h as i64);
                 let ms = started.elapsed().as_secs_f64() * 1000.0;
                 self.frame_ms = (self.frame_ms.0 + ms, self.frame_ms.1.max(ms));
                 self.frames_drawn += 1;
@@ -129,6 +134,16 @@ impl Tour {
                         println!("window would show after {waited} ms{}", if whole { "" } else { " (still loading)" });
                     }
                 }
+            }
+            let due = self.quiet.take_due();
+            if (due.quiet || due.settled) && !self.closed {
+                if due.quiet {
+                    self.app.images.trim();
+                }
+                if due.settled {
+                    self.app.images.settle();
+                }
+                crate::quiet::trim(&mut self.engine, due.settled);
             }
             if rss_bytes() > RSS_LIMIT_BYTES {
                 eprintln!("tour: over the memory limit, quitting");
@@ -379,6 +394,7 @@ impl Tour {
                 self.app.audio_rest.window_shown(false);
                 self.engine.reset();
                 self.engine.release();
+                self.quiet.cancel();
                 crate::system::libc::trim_memory();
             }
             "open" => {
@@ -403,6 +419,7 @@ impl Tour {
                     self.app.images.memory_bytes() / 1024
                 );
             }
+            "trim" => crate::system::libc::trim_memory(),
             "quit" => return Ok(false),
             other => return Err(format!("unknown command {other}")),
         }
@@ -453,6 +470,7 @@ pub fn run(file: &Path, shots: &Path) -> i32 {
         painted_px: 0,
         recording: None,
         closed: false,
+        quiet: Default::default(),
         frame_ms: (0.0, 0.0),
         shots: shots.to_path_buf(),
         quit: Rc::new(Cell::new(false)),

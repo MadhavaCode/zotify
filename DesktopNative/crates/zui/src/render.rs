@@ -6,7 +6,8 @@
 //! each into a scratch buffer (all ops replayed, culled to the area), then copied into the
 //! window image.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use tiny_skia::{FillRule, Mask, Pixmap, PixmapPaint, Transform};
@@ -55,13 +56,25 @@ impl Light {
     }
 }
 
+/// Shadow images not on screen are kept this many frames after they were last drawn...
+const SHADOW_FRAMES_KEPT: u64 = 30;
+/// ...unless there are more than this many.
+const SHADOWS_KEPT: usize = 48;
+
 const AMBIENT_ALPHA: f32 = 0.039;
 const SPOT_ALPHA: f32 = 0.19;
 
 pub struct Renderer {
     frame: Option<Pixmap>,
     prev: HashMap<u64, Entry>,
-    shadows: HashMap<ShadowKey, Rc<Pixmap>>,
+    /// Shadow images: those of the shadows on screen now (painted this frame or not), and those
+    /// painted in the last few frames (a panel sliding lands on the same fractions of a pixel
+    /// again and again). One that changes as it animates (a colour fading to a new cover's, a
+    /// size that springs) gets a new image each frame; once the window is quiet ([trim]) only
+    /// those on screen stay.
+    shadows: HashMap<ShadowKey, KeptShadow>,
+    /// The shadow images the last frame's scene shows (for [trim]).
+    shadows_shown: HashSet<ShadowKey>,
     /// Images of the cached layers drawn last frame (paint::CacheSpec), by their push key.
     caches: HashMap<u64, LayerCache>,
     pub background: Color,
@@ -77,14 +90,32 @@ pub struct Renderer {
 struct LayerCache {
     renderer: Renderer,
     used: bool,
+    /// [CacheSpec::owner].
+    owner: u64,
     /// When it was last drawn (this renderer's frame count).
     drawn_at: u64,
     opaque: bool,
 }
 
 /// Page images (opaque cached layers) kept after they leave the screen, newest first: going
-/// back to a page then repaints only what changed on it.
+/// back to a page then repaints only what changed on it. Once the window has settled
+/// ([Renderer::settle]) only those whose owner is one of [keep_layers_of]'s stay.
 const PAGES_KEPT: usize = 2;
+
+thread_local! {
+    static OWNERS_KEPT: RefCell<Option<HashSet<u64>>> = const { RefCell::new(None) };
+}
+
+/// The owners ([CacheSpec::owner]) whose images may be kept off screen: e.g. the pages on the
+/// current tab's back stack. Until it's first called, any are.
+pub fn keep_layers_of(owners: impl IntoIterator<Item = u64>) {
+    let owners: HashSet<u64> = owners.into_iter().collect();
+    OWNERS_KEPT.with(|k| *k.borrow_mut() = Some(owners));
+}
+
+fn owner_kept(owner: u64) -> bool {
+    owner == 0 || OWNERS_KEPT.with(|k| k.borrow().as_ref().is_none_or(|o| o.contains(&owner)))
+}
 
 /// Where a cached layer lands this frame.
 #[derive(Clone, Copy)]
@@ -132,6 +163,7 @@ impl Renderer {
             frame: None,
             prev: HashMap::new(),
             shadows: HashMap::new(),
+            shadows_shown: HashSet::new(),
             caches: HashMap::new(),
             background,
             damage: Vec::new(),
@@ -152,7 +184,7 @@ impl Renderer {
         let mut m = (
             self.frame.as_ref().map(px).unwrap_or(0),
             self.scratch.as_ref().map(px).unwrap_or(0),
-            self.shadows.values().map(|p| px(p)).sum(),
+            self.shadows.values().map(|s| px(&s.pixmap)).sum(),
             self.caches.len(),
         );
         for c in self.caches.values() {
@@ -162,11 +194,37 @@ impl Renderer {
         m
     }
 
+    /// The window went quiet (nothing moving): the scratch buffer goes too (the next frame
+    /// makes one of the size it needs). Nothing changes on screen.
+    pub fn trim(&mut self) {
+        self.scratch = None;
+        let shown = &self.shadows_shown;
+        self.shadows.retain(|key, _| shown.contains(key));
+        for cache in self.caches.values_mut() {
+            cache.renderer.trim();
+        }
+    }
+
+    /// The window has been quiet a while: images of layers off screen go, unless their owner
+    /// may still come back ([keep_layers_of]: a page you can go back to); those that stay keep
+    /// only their own image (what was cached inside them is drawn straight when they're back:
+    /// [crate::lazy::settle_items]).
+    pub fn settle(&mut self) {
+        self.caches.retain(|_, c| c.used || owner_kept(c.owner));
+        for cache in self.caches.values_mut() {
+            if !cache.used {
+                cache.renderer.caches = HashMap::new();
+            }
+            cache.renderer.settle();
+        }
+    }
+
     /// Forgets everything (the window closed): memory back, next frame paints in full.
     pub fn release(&mut self) {
         self.frame = None;
         self.prev = HashMap::new();
         self.shadows = HashMap::new();
+        self.shadows_shown = HashSet::new();
         self.caches = HashMap::new();
         self.damage = Vec::new();
         self.invalid = Vec::new();
@@ -195,7 +253,7 @@ impl Renderer {
             self.frame = Pixmap::new(w.max(1), h.max(1));
             self.invalid = vec![window];
         }
-        let (placed, layers, entries, uses) = flatten(ops, window, light, base);
+        let (placed, layers, entries, uses, shadows_shown) = flatten(ops, window, light, base);
         let mut damage = Vec::new();
         if resized || force_full {
             damage.push(window);
@@ -251,9 +309,15 @@ impl Renderer {
             let sub_light = Light { x: light.x - (at.tx - u.spec.slid.0 as f32), y: light.y - (at.ty - u.spec.slid.1 as f32), ..light };
             let background = if u.spec.opaque { self.background } else { Color::TRANSPARENT };
             let frames = self.frames;
-            let cache =
-                self.caches.entry(u.key).or_insert_with(|| LayerCache { renderer: Renderer::new(background), used: false, drawn_at: 0, opaque: u.spec.opaque });
+            let cache = self.caches.entry(u.key).or_insert_with(|| LayerCache {
+                renderer: Renderer::new(background),
+                used: false,
+                owner: u.spec.owner,
+                drawn_at: 0,
+                opaque: u.spec.opaque,
+            });
             cache.used = true;
+            cache.owner = u.spec.owner;
             cache.drawn_at = frames;
             let (iw, ih) = u.size;
             let base = Transform::from_translate(-u.origin.0 as f32, -u.origin.1 as f32);
@@ -267,6 +331,7 @@ impl Renderer {
             }
         }
         self.frames += 1;
+        let frame = self.frames;
         let mut gone: Vec<(u64, u64)> = self.caches.iter().filter(|(_, c)| !c.used && c.opaque).map(|(k, c)| (c.drawn_at, *k)).collect();
         gone.sort_unstable_by(|a, b| b.cmp(a));
         let keep: Vec<u64> = gone.iter().take(PAGES_KEPT).map(|(_, k)| *k).collect();
@@ -301,6 +366,7 @@ impl Renderer {
                 next_target_id: 1,
                 masks: Vec::new(),
                 shadows: &mut self.shadows,
+                frame,
                 light,
                 caches: &self.caches,
                 uses: &uses_at,
@@ -313,9 +379,11 @@ impl Renderer {
             }
             self.scratch = Some(scratch);
         }
-        if self.shadows.len() > 48 {
-            self.shadows.clear();
+        self.shadows.retain(|key, kept| kept.drawn + SHADOW_FRAMES_KEPT > frame || shadows_shown.contains(key));
+        if self.shadows.len() > SHADOWS_KEPT {
+            self.shadows.retain(|key, kept| kept.drawn == frame || shadows_shown.contains(key));
         }
+        self.shadows_shown = shadows_shown;
         paint
     }
 }
@@ -382,7 +450,11 @@ fn merge(mut rects: Vec<IRect>) -> Vec<IRect> {
 /// First pass: every op's window bounds (clipped) and content hash; layers' extents; where the
 /// cached layers land (their content isn't looked into here: their own renderers do that).
 #[allow(clippy::type_complexity)]
-fn flatten(ops: &[(u64, Op)], window: IRect, light: Light, base: Transform) -> (Vec<Placed>, HashMap<usize, LayerInfo>, HashMap<u64, Entry>, Vec<CacheUse>) {
+/// What [flatten] finds: where each op lands, the layers, the ops' entries (for damage), the
+/// cached layers used, and the images of every shadow on screen.
+type Flattened = (Vec<Placed>, HashMap<usize, LayerInfo>, HashMap<u64, Entry>, Vec<CacheUse>, HashSet<ShadowKey>);
+
+fn flatten(ops: &[(u64, Op)], window: IRect, light: Light, base: Transform) -> Flattened {
     struct Frame {
         transform: Transform,
         clip: IRect,
@@ -394,6 +466,7 @@ fn flatten(ops: &[(u64, Op)], window: IRect, light: Light, base: Transform) -> (
     let mut layers: HashMap<usize, LayerInfo> = HashMap::new();
     let mut entries: HashMap<u64, Entry> = HashMap::with_capacity(ops.len());
     let mut uses = Vec::new();
+    let mut shadows = HashSet::new();
     let mut stack = vec![Frame { transform: base, clip: window, chain: 0, visible: true, alpha: 1.0 }];
     // Layer stack for accumulating bounds/op counts.
     let mut open: Vec<usize> = Vec::new();
@@ -404,7 +477,7 @@ fn flatten(ops: &[(u64, Op)], window: IRect, light: Light, base: Transform) -> (
         let (transform, clip, chain, visible, alpha) = top;
         match op {
             Op::Push(layer) if layer.cache.is_some() => {
-                let spec = layer.cache.unwrap_or(CacheSpec { w: 1, h: 1, opaque: false, pad: 0, slid: (0, 0) });
+                let spec = layer.cache.unwrap_or(CacheSpec { w: 1, h: 1, opaque: false, pad: 0, slid: (0, 0), owner: 0 });
                 let end = matching_pop(ops, i);
                 let t = transform.pre_concat(layer.transform);
                 let mut c = clip;
@@ -491,6 +564,12 @@ fn flatten(ops: &[(u64, Op)], window: IRect, light: Light, base: Transform) -> (
                         let bounds = unclipped.intersect(&clip);
                         if !bounds.is_empty() {
                             placed[i] = Placed { bounds, spills: !clip.contains_rect(&unclipped) };
+                            if let Op::Shadow { rect, elevation, ambient, spot } = op {
+                                // Drawn with this transform and light (Painter::draw_shadow).
+                                for (part, color) in shadow_layers(&transform, rect, *elevation, *ambient, *spot, light) {
+                                    shadows.insert(shadow_place(&part, color).key);
+                                }
+                            }
                             if let Some(index) = open.last()
                                 && let Some(info) = layers.get_mut(index)
                             {
@@ -520,7 +599,7 @@ fn flatten(ops: &[(u64, Op)], window: IRect, light: Light, base: Transform) -> (
         }
         i += 1;
     }
-    (placed, layers, entries, uses)
+    (placed, layers, entries, uses, shadows)
 }
 
 /// Where [ops] draw (layer px, whole pixels), within the clips they're drawn in.
@@ -618,7 +697,9 @@ struct Painter<'a> {
     targets: Vec<Target>,
     next_target_id: u32,
     masks: Vec<((u32, IRect), Mask)>,
-    shadows: &'a mut HashMap<ShadowKey, Rc<Pixmap>>,
+    shadows: &'a mut HashMap<ShadowKey, KeptShadow>,
+    /// The renderer's frame number (marks the shadow images drawn).
+    frame: u64,
     light: Light,
     caches: &'a HashMap<u64, LayerCache>,
     uses: &'a HashMap<usize, CacheUse>,
@@ -947,15 +1028,9 @@ impl Painter<'_> {
         let Some(origin) = self.targets.get(state.target).map(|t| t.origin) else {
             return;
         };
-        let parts = shadow_parts(&state.transform, shape, elevation, self.light);
-        let colors = [ambient.mul_alpha(AMBIENT_ALPHA), spot.mul_alpha(SPOT_ALPHA)];
         let mask_index = if use_mask { self.mask_for(state.target, clip_local) } else { None };
-        for (part, color) in parts.iter().zip(colors) {
-            let Some(part) = part else { continue };
-            if color.is_transparent() {
-                continue;
-            }
-            let Some((pixmap, x, y)) = shadow_pixmap(self.shadows, part, color) else {
+        for (part, color) in shadow_layers(&state.transform, shape, elevation, ambient, spot, self.light) {
+            let Some((pixmap, x, y)) = shadow_pixmap(self.shadows, &part, color, self.frame) else {
                 continue;
             };
             let mask = mask_index.and_then(|i| self.masks.get(i)).map(|(_, m)| m);
@@ -1026,8 +1101,31 @@ fn shadow_bounds(t: &Transform, shape: &Radii2, elevation: f32, light: Light) ->
     out
 }
 
-/// The shadow part as a pixmap and where its top-left goes (window px).
-fn shadow_pixmap(cache: &mut HashMap<ShadowKey, Rc<Pixmap>>, part: &ShadowPart, color: Color) -> Option<(Rc<Pixmap>, i32, i32)> {
+/// A shadow image kept, and the renderer frame it was last drawn in.
+struct KeptShadow {
+    pixmap: Rc<Pixmap>,
+    drawn: u64,
+}
+
+/// The parts of a shadow drawn ([Op::Shadow] seen through [t]), each with its colour.
+fn shadow_layers(t: &Transform, shape: &Radii2, elevation: f32, ambient: Color, spot: Color, light: Light) -> impl Iterator<Item = (ShadowPart, Color)> {
+    let parts = shadow_parts(t, shape, elevation, light);
+    let colors = [ambient.mul_alpha(AMBIENT_ALPHA), spot.mul_alpha(SPOT_ALPHA)];
+    parts.into_iter().zip(colors).filter_map(|(part, color)| Some((part?, color)).filter(|(_, c)| !c.is_transparent()))
+}
+
+/// Where a shadow part's image goes (window px) and what it's kept under.
+struct ShadowPlace {
+    key: ShadowKey,
+    x0: f32,
+    y0: f32,
+    fx: f32,
+    fy: f32,
+    w: u32,
+    h: u32,
+}
+
+fn shadow_place(part: &ShadowPart, color: Color) -> ShadowPlace {
     let x0 = part.outer.x.floor();
     let y0 = part.outer.y.floor();
     let fx = part.outer.x - x0;
@@ -1041,39 +1139,74 @@ fn shadow_pixmap(cache: &mut HashMap<ShadowKey, Rc<Pixmap>>, part: &ShadowPart, 
         blur: (part.blur * 4.0) as u32,
         color: color.0,
     };
-    if let Some(p) = cache.get(&key) {
-        return Some((p.clone(), x0 as i32, y0 as i32));
+    ShadowPlace { key, x0, y0, fx, fy, w, h }
+}
+
+/// The shadow part as a pixmap and where its top-left goes (window px), marked as drawn in
+/// [frame].
+fn shadow_pixmap(cache: &mut HashMap<ShadowKey, KeptShadow>, part: &ShadowPart, color: Color, frame: u64) -> Option<(Rc<Pixmap>, i32, i32)> {
+    let ShadowPlace { key, x0, y0, fx, fy, w, h } = shadow_place(part, color);
+    if let Some(kept) = cache.get_mut(&key) {
+        kept.drawn = frame;
+        return Some((kept.pixmap.clone(), x0 as i32, y0 as i32));
     }
     let pixmap = Rc::new(build_shadow(w, h, fx, fy, part, color)?);
-    cache.insert(key, pixmap.clone());
+    cache.insert(key, KeptShadow { pixmap: pixmap.clone(), drawn: frame });
     Some((pixmap, x0 as i32, y0 as i32))
 }
+
+/// Shadow images this big are made in bands of rows on several threads (a Now playing cover's
+/// is ~120 000 pixels: ~2.5 ms on one core, in the frames of a panel sliding in).
+const SHADOW_THREADED_PX: u32 = 60_000;
 
 fn build_shadow(w: u32, h: u32, fx: f32, fy: f32, part: &ShadowPart, color: Color) -> Option<Pixmap> {
     let mut pixmap = Pixmap::new(w, h)?;
     let (ow, oh) = (part.outer.w, part.outer.h);
     let blur = part.blur;
     let (r, g, b, a) = (color.red(), color.green(), color.blue(), color.alpha());
-    let data = pixmap.data_mut();
-    // Rows and columns well inside the corners have a constant profile along one axis; the
-    // signed distance is cheap enough to evaluate everywhere at these sizes.
-    for py in 0..h {
-        let y = py as f32 + 0.5 - fy;
-        for px in 0..w {
-            let x = px as f32 + 0.5 - fx;
-            let d = rrect_sdf(x, y, ow, oh, &part.radii);
-            if d >= 0.0 {
-                continue;
+    let shade = |t: f32| -> [u8; 4] {
+        let k = ((-(1.0 - t) * (1.0 - t) * 4.0).exp() - 0.018).max(0.0);
+        let alpha = a * k;
+        [(r * alpha * 255.0 + 0.5) as u8, (g * alpha * 255.0 + 0.5) as u8, (b * alpha * 255.0 + 0.5) as u8, (alpha * 255.0 + 0.5) as u8]
+    };
+    // Well inside (past the blur and the corners, with a pixel to spare) the edge is more than
+    // the blur away: every pixel there is the same, the shade at t = 1. Only the band along the
+    // edges needs the distance (most of a big shadow's pixels are inside).
+    let corner = part.radii.0.iter().fold(0.0f32, |m, r| m.max(*r)).min(ow / 2.0).min(oh / 2.0).max(0.0);
+    let inset = blur + corner + 1.0;
+    let inside = shade(1.0);
+    let radii = part.radii;
+    // Rows [y0, y0 + rows.len() / w / 4): each pixel on its own, so any split gives the same.
+    let fill_rows = |rows: &mut [u8], y0: u32| {
+        for (n, row) in rows.chunks_exact_mut(w as usize * 4).enumerate() {
+            let y = (y0 + n as u32) as f32 + 0.5 - fy;
+            let inner_row = y >= inset && y <= oh - inset;
+            for (px, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let x = px as f32 + 0.5 - fx;
+                if inner_row && x >= inset && x <= ow - inset {
+                    *pixel = inside;
+                    continue;
+                }
+                let d = rrect_sdf(x, y, ow, oh, &radii);
+                if d >= 0.0 {
+                    continue;
+                }
+                *pixel = shade((-d / blur).clamp(0.0, 1.0));
             }
-            let t = (-d / blur).clamp(0.0, 1.0);
-            let k = ((-(1.0 - t) * (1.0 - t) * 4.0).exp() - 0.018).max(0.0);
-            let alpha = a * k;
-            let i = ((py * w + px) * 4) as usize;
-            data[i] = (r * alpha * 255.0 + 0.5) as u8;
-            data[i + 1] = (g * alpha * 255.0 + 0.5) as u8;
-            data[i + 2] = (b * alpha * 255.0 + 0.5) as u8;
-            data[i + 3] = (alpha * 255.0 + 0.5) as u8;
         }
+    };
+    let data = pixmap.data_mut();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 4) as u32;
+    if threads == 1 || w * h < SHADOW_THREADED_PX {
+        fill_rows(data, 0);
+    } else {
+        let band_rows = h.div_ceil(threads);
+        std::thread::scope(|scope| {
+            for (i, band) in data.chunks_mut((band_rows * w * 4) as usize).enumerate() {
+                let fill_rows = &fill_rows;
+                scope.spawn(move || fill_rows(band, i as u32 * band_rows));
+            }
+        });
     }
     Some(pixmap)
 }
@@ -1395,8 +1528,8 @@ mod tests {
             (all, Fill::Radial { center: Point::new(380.0, 26.0), radius: 280.0, stops: stops(accent.with_alpha(0.2), Color::TRANSPARENT) }),
             (all, Fill::Linear { from: Point::new(0.0, 143.0), to: Point::new(0.0, 260.0), stops: stops(Color::TRANSPARENT, Color::BLACK) }),
         ];
-        let image = fills_image(w as f32, h as f32, &fills).unwrap();
-        assert!(Rc::ptr_eq(&image, &fills_image(w as f32, h as f32, &fills).unwrap()), "the same fills give the same image");
+        let image = fills_image(1, w as f32, h as f32, &fills).unwrap();
+        assert!(Rc::ptr_eq(&image, &fills_image(1, w as f32, h as f32, &fills).unwrap()), "the same fills give the same image");
         for alpha in [1.0, 0.45] {
             let mut layer = Layer::identity();
             layer.alpha = alpha;
@@ -1419,6 +1552,168 @@ mod tests {
             assert!(worst <= 2, "alpha {alpha}: off by {worst}");
         }
         crate::paint::release_fill_images();
+    }
+
+    /// Shadow images kept are those of the shadows on screen: one whose colour fades frame by
+    /// frame holds only its current image, one that stays keeps its image even in frames that
+    /// don't paint it, and what's painted is what a fresh renderer paints.
+    #[test]
+    fn shadow_images_kept_are_the_ones_on_screen() {
+        let (w, h) = (420u32, 320u32);
+        let light = Light::for_window(w as f32, h as f32, 1.0);
+        let shadow =
+            |rect: Rect, elevation: f32, color: Color| Op::Shadow { rect: Radii2 { rect, radii: Radii::all(12.0) }, elevation, ambient: color, spot: color };
+        let still = Rect::new(16.0, 16.0, 80.0, 50.0);
+        let fading = Rect::new(260.0, 160.0, 110.0, 110.0);
+        let scene = |step: u32, with_fading: bool| {
+            let mut ops = vec![
+                (
+                    1,
+                    Op::Fill {
+                        rect: Rect::new(0.0, 0.0, w as f32, h as f32),
+                        radii: Radii::ZERO,
+                        fill: Fill::Solid(Color(0xFF_10_10_10)),
+                        blend: Blend::SrcOver,
+                    },
+                ),
+                (2, shadow(still, 10.0, Color::BLACK)),
+            ];
+            if with_fading {
+                let red = 0x40 + step * 9;
+                ops.push((3, shadow(fading, 24.0, Color(0xFF_00_20_30 | (red << 16)))));
+            }
+            DisplayList { ops }
+        };
+        let still_keys: Vec<ShadowKey> =
+            shadow_layers(&Transform::identity(), &Radii2 { rect: still, radii: Radii::all(12.0) }, 10.0, Color::BLACK, Color::BLACK, light)
+                .map(|(part, color)| shadow_place(&part, color).key)
+                .collect();
+        let images_of = |r: &Renderer, _: Rect| -> Vec<Rc<Pixmap>> { still_keys.iter().filter_map(|k| r.shadows.get(k)).map(|s| s.pixmap.clone()).collect() };
+        let mut r = Renderer::new(Color::BLACK);
+        r.render(&scene(0, true), w, h, light, true);
+        assert_eq!(r.shadows.len(), 4, "two parts each");
+        let still_images = images_of(&r, still);
+        assert_eq!(still_images.len(), 2);
+        for step in 1..40 {
+            r.render(&scene(step, true), w, h, light, false);
+            assert!(!r.damage.iter().any(|d| d.intersects(&IRect::new(0, 0, 130, 100))), "the still shadow isn't painted again");
+            let recent = (step as usize + 1).min(SHADOW_FRAMES_KEPT as usize);
+            assert!(r.shadows.len() <= SHADOWS_KEPT, "step {step}: never more than {SHADOWS_KEPT}");
+            if 2 + 2 * recent <= SHADOWS_KEPT {
+                assert_eq!(r.shadows.len(), 2 + 2 * recent, "step {step}: the fading shadow's last few images, and the still one's");
+            }
+            let now = images_of(&r, still);
+            assert!(now.len() == 2 && now.iter().zip(&still_images).all(|(a, b)| Rc::ptr_eq(a, b)), "the still shadow's images are kept, not made again");
+        }
+        let mut fresh = Renderer::new(Color::BLACK);
+        fresh.render(&scene(39, true), w, h, light, true);
+        assert_eq!(r.frame().unwrap().data(), fresh.frame().unwrap().data(), "painted bit by bit as a fresh renderer paints it");
+        r.trim();
+        assert_eq!(r.shadows.len(), 4, "quiet: only the images on screen");
+        r.render(&scene(39, false), w, h, light, false);
+        r.trim();
+        assert_eq!(r.shadows.len(), 2, "a shadow that left takes its images with it");
+    }
+
+    /// Once the window settles, off-screen page images stay only for pages you can go back to,
+    /// and those keep only their own image (not the row images inside); pages on screen keep
+    /// everything, and nothing on screen changes.
+    #[test]
+    fn settle_keeps_only_pages_you_can_go_back_to() {
+        use crate::paint::{Blend, Layer};
+        let (w, h) = (200u32, 120u32);
+        let light = Light::for_window(w as f32, h as f32, 1.0);
+        let all = Rect::new(0.0, 0.0, w as f32, h as f32);
+        let fill = |key: u64, rect: Rect, color: u32| (key, Op::Fill { rect, radii: Radii::ZERO, fill: Fill::Solid(Color(color)), blend: Blend::SrcOver });
+        let push = |key: u64, w: u32, h: u32, opaque: bool, owner: u64| {
+            let spec = CacheSpec { w, h, opaque, pad: 0, slid: (0, 0), owner };
+            (key, Op::Push(Box::new(Layer { cache: Some(spec), ..Layer::identity() })))
+        };
+        // A page (owner [page]) with one row kept as an image inside it.
+        let page = |key: u64, page: u64, color: u32| {
+            vec![
+                push(key, w, h, true, page),
+                fill(key + 1, all, color),
+                push(key + 2, 120, 30, false, 0),
+                fill(key + 3, Rect::new(0.0, 0.0, 120.0, 30.0), 0xFF_E0_E0_E0),
+                (key + 4, Op::Pop),
+                (key + 5, Op::Pop),
+            ]
+        };
+        let mut r = Renderer::new(Color::BLACK);
+        r.render(&DisplayList { ops: page(100, 1, 0xFF_30_10_10) }, w, h, light, true);
+        r.render(&DisplayList { ops: page(200, 2, 0xFF_10_30_10) }, w, h, light, false);
+        r.render(&DisplayList { ops: page(300, 3, 0xFF_10_10_30) }, w, h, light, false);
+        assert_eq!(r.caches.len(), 3, "pages 1 and 2 are kept off screen ({PAGES_KEPT} kept)");
+        assert!(r.caches.values().all(|c| c.renderer.caches.len() == 1), "each with its row image");
+        let shown = r.frame().unwrap().data().to_vec();
+        // Page 1 was closed; 2 is under the one showing.
+        keep_layers_of([2, 3]);
+        r.settle();
+        assert!(!r.caches.contains_key(&100), "a page you can't go back to lets its image go");
+        assert_eq!(r.caches[&200].renderer.caches.len(), 0, "a page kept off screen keeps only its own image");
+        assert!(r.caches[&200].renderer.frame().is_some());
+        assert_eq!(r.caches[&300].renderer.caches.len(), 1, "the page on screen keeps everything");
+        assert_eq!(r.frame().unwrap().data(), &shown[..], "nothing on screen changes");
+        r.render(&DisplayList { ops: page(300, 3, 0xFF_10_10_30) }, w, h, light, false);
+        assert!(r.damage.is_empty(), "and the next frame paints nothing");
+        // Going back to page 2 shows it as it was.
+        r.render(&DisplayList { ops: page(200, 2, 0xFF_10_30_10) }, w, h, light, false);
+        let mut fresh = Renderer::new(Color::BLACK);
+        fresh.render(&DisplayList { ops: page(200, 2, 0xFF_10_30_10) }, w, h, light, true);
+        assert_eq!(r.frame().unwrap().data(), fresh.frame().unwrap().data());
+        OWNERS_KEPT.with(|k| *k.borrow_mut() = None);
+    }
+
+    /// Shadow images are bit for bit what working out every pixel gives (the inside is filled
+    /// without it).
+    #[test]
+    fn shadow_inside_is_exact() {
+        let slow = |w: u32, h: u32, fx: f32, fy: f32, part: &ShadowPart, color: Color| -> Vec<u8> {
+            let (ow, oh, blur) = (part.outer.w, part.outer.h, part.blur);
+            let (r, g, b, a) = (color.red(), color.green(), color.blue(), color.alpha());
+            let mut data = vec![0u8; (w * h * 4) as usize];
+            for py in 0..h {
+                let y = py as f32 + 0.5 - fy;
+                for px in 0..w {
+                    let x = px as f32 + 0.5 - fx;
+                    let d = rrect_sdf(x, y, ow, oh, &part.radii);
+                    if d >= 0.0 {
+                        continue;
+                    }
+                    let t = (-d / blur).clamp(0.0, 1.0);
+                    let k = ((-(1.0 - t) * (1.0 - t) * 4.0).exp() - 0.018).max(0.0);
+                    let alpha = a * k;
+                    let i = ((py * w + px) * 4) as usize;
+                    data[i] = (r * alpha * 255.0 + 0.5) as u8;
+                    data[i + 1] = (g * alpha * 255.0 + 0.5) as u8;
+                    data[i + 2] = (b * alpha * 255.0 + 0.5) as u8;
+                    data[i + 3] = (alpha * 255.0 + 0.5) as u8;
+                }
+            }
+            data
+        };
+        let light = Light::for_window(1876.0, 1036.0, 1.0);
+        let mut checked = 0;
+        for (x, y, w, h, radius, elevation) in [
+            (1560.0, 24.0, 292.0, 292.0, 14.0, 30.0),
+            (1536.0, 0.0, 340.0, 948.0, 0.0, 24.0),
+            (300.0, 400.0, 220.0, 48.0, 24.0, 18.0),
+            (40.5, 60.25, 3.0, 3.0, 1.5, 10.0),
+            (700.3, 500.7, 180.0, 260.0, 90.0, 32.0),
+            (10.0, 10.0, 60.0, 30.0, 400.0, 14.0),
+        ] {
+            let shape = Radii2 { rect: Rect::new(x, y, w, h), radii: Radii([radius, radius * 0.5, radius, 0.0]) };
+            for color in [Color::BLACK, Color(0xFF_E0_40_80), Color(0x80_20_90_FF)] {
+                for (part, c) in shadow_layers(&Transform::identity(), &shape, elevation, color, color, light) {
+                    let ShadowPlace { w, h, fx, fy, .. } = shadow_place(&part, c);
+                    let fast = build_shadow(w, h, fx, fy, &part, c).unwrap();
+                    assert!(fast.data() == slow(w, h, fx, fy, &part, c).as_slice(), "{w}x{h} at ({x}, {y}) r {radius}: not the same");
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 36);
     }
 
     #[test]

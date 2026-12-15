@@ -130,6 +130,30 @@ pub struct Disappearing {
     pub alpha: Rc<Anim>,
 }
 
+thread_local! {
+    static SETTLED: Cell<u64> = const { Cell::new(0) };
+    /// Whether an item became an image since the last [settle_items].
+    static ITEM_IMAGES: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The window is quiet: items kept as images since they faded in are drawn straight again
+/// from the next frame (their images go; nothing moves, so the next fade makes new ones).
+/// True if any item became an image since the last time (then a frame is worth drawing).
+pub fn settle_items() -> bool {
+    SETTLED.with(|s| s.set(s.get() + 1));
+    ITEM_IMAGES.with(|i| i.replace(false))
+}
+
+/// An item became an image ([LazyState::cached_items]).
+pub(crate) fn item_image_made() {
+    ITEM_IMAGES.with(|i| i.set(true));
+}
+
+/// The current [settle_items] count.
+pub(crate) fn settled_count() -> u64 {
+    SETTLED.with(Cell::get)
+}
+
 /// LazyListState / LazyGridState.
 pub struct LazyState {
     first_index: Cell<usize>,
@@ -149,8 +173,11 @@ pub struct LazyState {
     pub(crate) laid_out_once: Cell<bool>,
     pub(crate) snapshots: RefCell<HashMap<Key, (Rc<Vec<Op>>, i32, i32, ItemAnimation)>>,
     pub(crate) disappearing: RefCell<Vec<Disappearing>>,
-    /// Items kept as images (they faded in, and stay images while they're drawn).
+    /// Items kept as images (they faded in, and stay images while they're drawn, until the
+    /// window is quiet: [settle_items]).
     pub(crate) cached_items: RefCell<HashSet<Key>>,
+    /// The [settle_items] count when [cached_items] was last emptied.
+    pub(crate) settled_at: Cell<u64>,
     scroll_anim: RefCell<Option<Rc<Anim>>>,
     scroll_job: RefCell<Option<zrt::rt::Job>>,
     scroll_target: Cell<f32>,
@@ -187,6 +214,7 @@ impl LazyState {
             snapshots: RefCell::new(HashMap::new()),
             disappearing: RefCell::new(Vec::new()),
             cached_items: RefCell::new(HashSet::new()),
+            settled_at: Cell::new(SETTLED.with(Cell::get)),
             scroll_anim: RefCell::new(None),
             scroll_job: RefCell::new(None),
             scroll_target: Cell::new(0.0),

@@ -9,6 +9,7 @@ mod assets;
 mod audio_rest;
 mod host;
 mod names;
+mod quiet;
 mod system;
 mod tour;
 mod ui;
@@ -73,6 +74,14 @@ impl Shell for ZotifyShell {
             // Decoded covers go with the window (the disk cache stays).
             self.app.images.release();
         }
+    }
+
+    fn quiet(&mut self) {
+        self.app.images.trim();
+    }
+
+    fn settled(&mut self) {
+        self.app.images.settle();
     }
 
     fn window_focused(&mut self, focused: bool) {

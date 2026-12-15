@@ -79,6 +79,10 @@ pub trait Shell {
     fn shut_down(&mut self);
     /// The pointer pressed the mouse's back button (Back.kt).
     fn back_button(&mut self);
+    /// The window went quiet after a burst of frames: let go of what it no longer shows.
+    fn quiet(&mut self);
+    /// The window has been quiet a while: let go of what only pages left behind used.
+    fn settled(&mut self);
 }
 
 struct Open {
@@ -118,6 +122,8 @@ pub struct Host<S: Shell> {
     pointer: Option<PhysicalPosition<f64>>,
     /// While a newly opened window waits for its content: when it was opened.
     revealing: Option<Instant>,
+    /// Gives back what a burst of frames left behind once the window goes quiet.
+    quiet: crate::quiet::QuietTrim,
 }
 
 impl<S: Shell> Host<S> {
@@ -150,6 +156,7 @@ impl<S: Shell> Host<S> {
             trace_events: std::env::var_os("ZOTIFY_TRACE_EVENTS").is_some(),
             pointer: None,
             revealing: None,
+            quiet: Default::default(),
         }
     }
 
@@ -265,6 +272,7 @@ impl<S: Shell> Host<S> {
         // application); the next window starts fresh in a fraction of a second.
         self.engine.reset();
         self.engine.release();
+        self.quiet.cancel();
         self.context = None;
         self.revealing = None;
         zui::anim::set_instant(false);
@@ -334,6 +342,8 @@ impl<S: Shell> Host<S> {
                 eprintln!("window shown after {waited} ms{}", if whole { "" } else { " (still loading)" });
             }
         }
+        let painted: i64 = damage.iter().map(|r| r.area()).sum();
+        self.quiet.frame_done(painted, w as i64 * h as i64);
         let Some(open) = &mut self.open else { return };
         let cursor = self.engine.cursor();
         if cursor != open.cursor {
@@ -585,6 +595,16 @@ impl<S: Shell> ApplicationHandler<HostEvent> for Host<S> {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         rt::run_ready();
+        let due = self.quiet.take_due();
+        if (due.quiet || due.settled) && self.open.is_some() {
+            if due.quiet {
+                self.shell.quiet();
+            }
+            if due.settled {
+                self.shell.settled();
+            }
+            crate::quiet::trim(&mut self.engine, due.settled);
+        }
         self.apply_requests();
         if self.quitting {
             return;

@@ -268,6 +268,11 @@ impl Navigator {
         zui::request_frame();
     }
 
+    /// The pages on the current tab's back stack (the ones you can go back to).
+    pub fn page_ids(&self) -> Vec<u64> {
+        self.stack().borrow().iter().map(|e| e.id).collect()
+    }
+
     /// Whether [entry] is still on any back stack (if not, its state can go).
     pub fn contains(&self, entry: &Rc<Entry>) -> bool {
         [&self.home, &self.library].iter().any(|s| s.borrow().iter().any(|e| Rc::ptr_eq(e, entry)))

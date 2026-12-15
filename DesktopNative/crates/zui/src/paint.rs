@@ -323,19 +323,61 @@ impl Image {
     }
 }
 
+/// A fill image kept: its key, the first and last frames recorded that asked for it, the
+/// site that last asked for it, and whether that site has moved on to another image since.
+struct KeptFill {
+    key: u64,
+    image: Rc<Image>,
+    first: u64,
+    last: u64,
+    site: u64,
+    superseded: bool,
+}
+
 thread_local! {
-    static FILL_IMAGES: std::cell::RefCell<Vec<(u64, Rc<Image>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Most recently asked for first.
+    static FILL_IMAGES: std::cell::RefCell<Vec<KeptFill>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Frames recorded so far ([begin_record]).
+    static RECORDED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 /// How many painted fill images are kept: two pages' glows in a slide, the panel's, and the
 /// sidebar's two (the page glow carried on, cross-fading between pages).
 const FILL_IMAGES_KEPT: usize = 6;
 
+/// A frame starts being recorded (every frame records everything on screen, so every fill
+/// image shown is asked for again).
+pub fn begin_record() {
+    RECORDED.with(|r| r.set(r.get() + 1));
+}
+
+/// The frame is recorded: of the fill images not shown in it, those shown in one frame only
+/// go (a glow fading to a new colour makes one a frame: each is gone the frame after), and so
+/// do those whose site shows another image now (a page's glow in the last song's colour);
+/// then the oldest past six. Others stay: a page's glow, to slide back to.
+pub fn end_record() {
+    let now = RECORDED.with(|r| r.get());
+    FILL_IMAGES.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        kept.retain(|f| f.last == now || (f.last > f.first && !f.superseded));
+        kept.truncate(FILL_IMAGES_KEPT);
+    });
+}
+
+/// The window has settled: only the images the last recorded frame used stay (a page left
+/// behind shows from its own kept image, or paints its glow again if it must).
+pub fn trim_fill_images() {
+    let now = RECORDED.with(|r| r.get());
+    FILL_IMAGES.with(|kept| kept.borrow_mut().retain(|f| f.last == now));
+}
+
 /// [fills] (each a rect and what fills it, in a w×h px area) painted once into an image, and
-/// the same image again while they stay the same. For big soft backgrounds drawn on every
-/// frame otherwise (a page's glow: three page-wide gradients under each scroll and slide);
-/// an image is a plain copy wherever it lands. The last six are kept until the window closes
-/// (five can be on screen at once).
-pub fn fills_image(w: f32, h: f32, fills: &[(Rect, Fill)]) -> Option<Rc<Image>> {
+/// the same image again while they stay the same. [site]: what draws it (a page's glow, say):
+/// when the same site asks for another image, the one it showed before isn't kept. For big
+/// soft backgrounds drawn on every frame otherwise (a page's glow: three page-wide gradients
+/// under each scroll and slide); an image is a plain copy wherever it lands. The last six are
+/// kept (five can be on screen at once) until the window settles ([trim_fill_images]) or
+/// closes.
+pub fn fills_image(site: u64, w: f32, h: f32, fills: &[(Rect, Fill)]) -> Option<Rc<Image>> {
     let (pw, ph) = (w.round() as u32, h.round() as u32);
     if pw == 0 || ph == 0 {
         return None;
@@ -347,11 +389,18 @@ pub fn fills_image(w: f32, h: f32, fills: &[(Rect, Fill)]) -> Option<Rc<Image>> 
         fill.hash_into(&mut hash);
     }
     let key = hash.0;
+    let now = RECORDED.with(|r| r.get());
     let found = FILL_IMAGES.with(|kept| {
         let mut kept = kept.borrow_mut();
-        let i = kept.iter().position(|(k, _)| *k == key)?;
-        let hit = kept.remove(i);
-        let image = hit.1.clone();
+        for f in kept.iter_mut().filter(|f| f.site == site && f.key != key) {
+            f.superseded = true;
+        }
+        let i = kept.iter().position(|f| f.key == key)?;
+        let mut hit = kept.remove(i);
+        hit.last = now;
+        hit.site = site;
+        hit.superseded = false;
+        let image = hit.image.clone();
         kept.insert(0, hit);
         Some(image)
     });
@@ -361,8 +410,9 @@ pub fn fills_image(w: f32, h: f32, fills: &[(Rect, Fill)]) -> Option<Rc<Image>> 
     let image = Image::new(paint_fills(pw, ph, fills)?);
     FILL_IMAGES.with(|kept| {
         let mut kept = kept.borrow_mut();
-        kept.insert(0, (key, image.clone()));
-        kept.truncate(FILL_IMAGES_KEPT);
+        kept.insert(0, KeptFill { key, image: image.clone(), first: now, last: now, site, superseded: false });
+        // Room for this frame's (the rest go once it's recorded).
+        kept.truncate(FILL_IMAGES_KEPT * 2);
     });
     Some(image)
 }
@@ -442,7 +492,7 @@ fn paint_fills(w: u32, h: u32, fills: &[(Rect, Fill)]) -> Option<Pixmap> {
 pub fn fill_images_memory() -> (usize, usize) {
     FILL_IMAGES.with(|kept| {
         let kept = kept.borrow();
-        (kept.iter().map(|(_, i)| (i.width() * i.height() * 4) as usize).sum(), kept.len())
+        (kept.iter().map(|f| (f.image.width() * f.image.height() * 4) as usize).sum(), kept.len())
     })
 }
 
@@ -487,6 +537,9 @@ pub struct CacheSpec {
     /// How far (parent px) a transition has slid it from where it rests: its content is lit
     /// from there, so its shadows don't change (repaint) while it slides.
     pub slid: (i32, i32),
+    /// Whose image it is (a page's id; 0: no one's): once off screen it's kept only while its
+    /// owner is one of [crate::render::keep_layers_of]'s.
+    pub owner: u64,
 }
 
 impl Layer {
@@ -722,4 +775,57 @@ pub fn is_translate(t: &Transform) -> bool {
 
 pub fn irect_of(r: &Rect) -> IRect {
     r.round_out()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kept() -> usize {
+        FILL_IMAGES.with(|k| k.borrow().len())
+    }
+
+    fn solid(color: u32) -> Vec<(Rect, Fill)> {
+        vec![(Rect::new(0.0, 0.0, 8.0, 8.0), Fill::Solid(Color(color)))]
+    }
+
+    /// One frame recorded, asking for each (site, colour).
+    fn frame(asks: &[(u64, u32)]) -> Vec<Rc<Image>> {
+        begin_record();
+        let images = asks.iter().map(|(site, color)| fills_image(*site, 8.0, 8.0, &solid(*color)).unwrap()).collect();
+        end_record();
+        images
+    }
+
+    /// A glow fading to a new colour keeps no image of the colours on the way, nor its old one;
+    /// a page's glow left behind stays, to slide back to.
+    #[test]
+    fn fill_images_kept_are_the_ones_worth_keeping() {
+        let (home, playlist) = (1, 2);
+        let first = frame(&[(home, 0xFF_00_00_10)])[0].clone();
+        frame(&[(home, 0xFF_00_00_10)]);
+        assert!(Rc::ptr_eq(&first, &frame(&[(home, 0xFF_00_00_10)])[0]), "the same glow is the same image");
+        // The next song: Home's glow fades to its colour.
+        for step in 1..=6u32 {
+            frame(&[(home, 0xFF_00_00_10 + step)]);
+            assert!(kept() <= 2, "step {step}: {} kept", kept());
+        }
+        frame(&[(home, 0xFF_00_00_16)]);
+        assert_eq!(kept(), 1, "only the glow on screen: not the last song's, not the steps between");
+        // A playlist slides in over Home, then Home is gone.
+        let settled = frame(&[(home, 0xFF_00_00_16), (playlist, 0xFF_30_00_00)])[0].clone();
+        frame(&[(home, 0xFF_00_00_16), (playlist, 0xFF_30_00_00)]);
+        frame(&[(playlist, 0xFF_30_00_00)]);
+        frame(&[(playlist, 0xFF_30_00_00)]);
+        assert_eq!(kept(), 2, "Home's glow stays to slide back to");
+        assert!(Rc::ptr_eq(&settled, &frame(&[(home, 0xFF_00_00_16)])[0]), "and is the same image when Home is back");
+        frame(&[(playlist, 0xFF_30_00_00)]);
+        assert_eq!(kept(), 2);
+        trim_fill_images();
+        assert_eq!(kept(), 1, "settled: only the glow on screen stays");
+        let still = frame(&[(playlist, 0xFF_30_00_00)])[0].clone();
+        trim_fill_images();
+        assert!(Rc::ptr_eq(&still, &frame(&[(playlist, 0xFF_30_00_00)])[0]), "the one on screen is never made again");
+        release_fill_images();
+    }
 }

@@ -123,7 +123,7 @@ impl Engine {
             f();
         }
         crate::text::trim();
-        self.recorder.record(&self.tree, 0, w as f32, h as f32);
+        self.record(w, h);
         // Size and placement callbacks.
         let sized: Vec<_> = std::mem::take(&mut self.recorder.sized);
         let mut seen = HashMap::new();
@@ -151,10 +151,17 @@ impl Engine {
 
     /// Records and paints the current tree again (e.g. once [hold_paint] is lifted).
     pub fn paint(&mut self, w: i32, h: i32, scale: f32) -> Vec<IRect> {
-        self.recorder.record(&self.tree, 0, w as f32, h as f32);
+        self.record(w, h);
         self.recorder.sized.clear();
         self.recorder.placed.clear();
         self.paint_recorded(w, h, scale)
+    }
+
+    /// Records the tree into the display list (what draws where).
+    fn record(&mut self, w: i32, h: i32) {
+        crate::paint::begin_record();
+        self.recorder.record(&self.tree, 0, w as f32, h as f32);
+        crate::paint::end_record();
     }
 
     fn paint_recorded(&mut self, w: i32, h: i32, scale: f32) -> Vec<IRect> {
@@ -174,6 +181,26 @@ impl Engine {
     /// What the renderer holds (see [Renderer::memory]).
     pub fn memory(&self) -> (usize, usize, usize, usize) {
         self.renderer.memory()
+    }
+
+    /// The window went quiet (nothing moving): lets go of what only painting needed (see
+    /// [Renderer::trim]). Nothing changes on screen.
+    pub fn trim(&mut self) {
+        self.renderer.trim();
+    }
+
+    /// The window has been quiet a while: as [trim], and the images of pages you can't go
+    /// back to ([Renderer::settle]), the glow images not on screen, and the images list items
+    /// were kept as since they faded in (drawn straight from the next frame, which this asks
+    /// for if there are any: the rows look the same, and their images go). Quick navigation
+    /// keeps them all (a tab switch or scroll right after copies them, as before).
+    pub fn settle(&mut self) {
+        self.renderer.trim();
+        self.renderer.settle();
+        crate::paint::trim_fill_images();
+        if crate::lazy::settle_items() {
+            crate::request_frame();
+        }
     }
 
     /// Frees memory while the window is closed (next frame paints everything).

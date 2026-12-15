@@ -70,10 +70,16 @@ pub fn publish(entry_id: Option<u64>, light: PageLight) {
     });
 }
 
-/// The lights to draw now, bottom first, each over black at its alpha (the bottom one whole:
-/// a page always fills the page area); asks for another frame while the pages are moving.
-/// A page with no light is black (None).
+/// [lights_by_page] without the pages.
+#[cfg(test)]
 pub fn current() -> Vec<(Option<PageLight>, f32)> {
+    lights_by_page().into_iter().map(|(_, light, alpha)| (light, alpha)).collect()
+}
+
+/// The lights to draw now, bottom first, each with the page it's from, over black at its
+/// alpha (the bottom one whole: a page always fills the page area); asks for another frame
+/// while the pages are moving. A page with no light is black (None).
+pub fn lights_by_page() -> Vec<(u64, Option<PageLight>, f32)> {
     PAGES.with(|p| {
         let pages = p.borrow();
         let mut order: Vec<&Present> = pages.iter().collect();
@@ -81,7 +87,7 @@ pub fn current() -> Vec<(Option<PageLight>, f32)> {
         if order.iter().any(|x| x.layer.is_moving()) {
             zui::request_frame();
         }
-        let mut out: Vec<(Option<PageLight>, f32)> = Vec::with_capacity(order.len());
+        let mut out: Vec<(u64, Option<PageLight>, f32)> = Vec::with_capacity(order.len());
         for (i, x) in order.iter().enumerate() {
             // In the 1/256 steps images are blended in: a frame that would look the same draws
             // the same, so the sidebar isn't painted again for nothing (a slide's long tail).
@@ -91,7 +97,7 @@ pub fn current() -> Vec<(Option<PageLight>, f32)> {
                 out.clear();
             }
             if alpha > 0.0 {
-                out.push((x.light, alpha));
+                out.push((x.page, x.light, alpha));
             }
         }
         out

@@ -350,7 +350,8 @@ impl Recorder {
                     let own = Rect::new(0.0, 0.0, rect.w, rect.h);
                     let clip = if v.clip { Some((own, radii)) } else { None };
                     let slid = (frame.slide.0.round() as i32, frame.slide.1.round() as i32);
-                    let cache = crate::paint::CacheSpec { w: rect.w.ceil() as u32, h: rect.h.ceil() as u32, opaque: v.opaque, pad: 0, slid };
+                    let cache =
+                        crate::paint::CacheSpec { w: rect.w.ceil() as u32, h: rect.h.ceil() as u32, opaque: v.opaque, pad: 0, slid, owner: v.cache_owner };
                     let key = self.next_key(node.key);
                     self.list.push(key, Op::Push(Box::new(Layer { transform: t, alpha: v.alpha.min(1.0), clip, offscreen: false, cache: Some(cache) })));
                     let window_t = frame.layer_to_window.pre_concat(t);
@@ -558,6 +559,11 @@ impl Recorder {
             items.sort_by(|a, b| z(&a.1).partial_cmp(&z(&b.1)).unwrap_or(std::cmp::Ordering::Equal));
         }
         let mut drawn = std::collections::HashSet::new();
+        // The window went quiet since: faded-in items are drawn straight again.
+        if state.settled_at.get() != crate::lazy::settled_count() {
+            state.settled_at.set(crate::lazy::settled_count());
+            state.cached_items.borrow_mut().clear();
+        }
         for (index, child) in items.iter() {
             let Some((alpha, shift)) = placed.get(child).copied() else {
                 continue;
@@ -571,8 +577,8 @@ impl Recorder {
             // an image from then on while it's drawn: each frame copies it at its alpha, and
             // the fade's end changes nothing on screen.
             let item_key = lazy.keys.get(*index).copied().unwrap_or(*index as u64);
-            if alpha < 1.0 {
-                state.cached_items.borrow_mut().insert(item_key);
+            if alpha < 1.0 && state.cached_items.borrow_mut().insert(item_key) {
+                crate::lazy::item_image_made();
             }
             drawn.insert(item_key);
             let sticky = state.cached_items.borrow().contains(&item_key);
@@ -582,6 +588,7 @@ impl Recorder {
                 opaque: false,
                 pad: (ITEM_IMAGE_PAD * tree.scale).ceil() as u32,
                 slid: (frame.slide.0.round() as i32, frame.slide.1.round() as i32),
+                owner: 0,
             });
             self.list.push(k, Op::Push(Box::new(Layer { transform: t, alpha, cache, ..Layer::identity() })));
             let start = self.list.ops.len();

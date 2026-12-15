@@ -45,6 +45,9 @@ struct Entry {
     image: Rc<Image>,
     bytes: usize,
     used: u64,
+    /// Held by a picture that changes in place ([Images::hold]): once it holds others, this
+    /// one goes at the next [Images::trim].
+    slotted: bool,
 }
 
 pub struct Images {
@@ -53,11 +56,17 @@ pub struct Images {
     memory: RefCell<HashMap<Key, Entry>>,
     memory_bytes: Cell<usize>,
     clock: Cell<u64>,
+    /// [clock] when the window's last build began: covers used since are on the page shown.
+    build_mark: Cell<u64>,
     /// Covers on their way; a newly opened window waits for those on screen before it shows.
     loading: RefCell<HashMap<Key, Option<Hold>>>,
     failed: RefCell<HashMap<Key, i64>>,
     /// Bumped when the memory is let go (window closed): loads started before are dropped.
     generation: Cell<u64>,
+    /// Pictures that change in place (the Now playing cover), each with the covers it shows
+    /// and may show next.
+    slots: RefCell<HashMap<u64, Vec<Key>>>,
+    next_slot: Cell<u64>,
 }
 
 impl Images {
@@ -68,9 +77,12 @@ impl Images {
             memory: RefCell::new(HashMap::new()),
             memory_bytes: Cell::new(0),
             clock: Cell::new(0),
+            build_mark: Cell::new(0),
             loading: RefCell::new(HashMap::new()),
             failed: RefCell::new(HashMap::new()),
             generation: Cell::new(0),
+            slots: RefCell::new(HashMap::new()),
+            next_slot: Cell::new(0),
         })
     }
 
@@ -138,8 +150,9 @@ impl Images {
         let bytes = (image.width() * image.height() * 4) as usize;
         let t = self.clock.get() + 1;
         self.clock.set(t);
+        let slotted = self.slots.borrow().values().any(|keys| keys.contains(&key));
         let mut memory = self.memory.borrow_mut();
-        if let Some(old) = memory.insert(key, Entry { image, bytes, used: t }) {
+        if let Some(old) = memory.insert(key, Entry { image, bytes, used: t, slotted }) {
             self.memory_bytes.set(self.memory_bytes.get() - old.bytes);
         }
         self.memory_bytes.set(self.memory_bytes.get() + bytes);
@@ -181,6 +194,75 @@ impl Images {
                 }
             }
         });
+    }
+
+    /// A new place for a picture that changes in place ([hold]).
+    fn new_slot(&self) -> u64 {
+        let slot = self.next_slot.get() + 1;
+        self.next_slot.set(slot);
+        slot
+    }
+
+    /// The picture at [slot] shows, or may show next, the covers [keys] (at its size).
+    fn hold(&self, slot: u64, keys: Vec<Key>) {
+        let mut slots = self.slots.borrow_mut();
+        if slots.get(&slot) == Some(&keys) {
+            return;
+        }
+        let mut memory = self.memory.borrow_mut();
+        for key in &keys {
+            if let Some(entry) = memory.get_mut(key) {
+                entry.slotted = true;
+            }
+        }
+        slots.insert(slot, keys);
+    }
+
+    /// The picture at [slot] is gone.
+    fn let_go(&self, slot: u64) {
+        self.slots.borrow_mut().remove(&slot);
+    }
+
+    /// The window went quiet: covers that pictures changing in place held before and don't
+    /// now go (the Now playing cover of songs played a while ago: each new song decodes one,
+    /// and nothing else shows them at that size), unless something on screen still draws
+    /// them. Other covers stay (up to [MEMORY_BYTES]), for scrolling back.
+    pub fn trim(&self) {
+        let slots = self.slots.borrow();
+        let mut memory = self.memory.borrow_mut();
+        let mut freed = 0;
+        memory.retain(|key, entry| {
+            let keep = !entry.slotted || Rc::strong_count(&entry.image) > 1 || slots.values().any(|keys| keys.contains(key));
+            if !keep {
+                freed += entry.bytes;
+            }
+            keep
+        });
+        self.memory_bytes.set(self.memory_bytes.get() - freed);
+    }
+
+    /// The window's content is being built (each cover it shows is asked for again).
+    pub fn begin_build(&self) {
+        self.build_mark.set(self.clock.get());
+    }
+
+    /// The window has been quiet a while: only the covers the page shown uses (or decoded
+    /// since it was built, read-ahead included), pictures hold, or pictures changing in place
+    /// may show next stay. Pages left behind decode theirs again from the disk when they come
+    /// back (a few ms: shown without a fade).
+    pub fn settle(&self) {
+        let mark = self.build_mark.get();
+        let slots = self.slots.borrow();
+        let mut memory = self.memory.borrow_mut();
+        let mut freed = 0;
+        memory.retain(|key, entry| {
+            let keep = entry.used > mark || Rc::strong_count(&entry.image) > 1 || slots.values().any(|keys| keys.contains(key));
+            if !keep {
+                freed += entry.bytes;
+            }
+            keep
+        });
+        self.memory_bytes.set(self.memory_bytes.get() - freed);
     }
 
     /// Bytes of decoded covers kept in memory.
@@ -314,6 +396,18 @@ struct Shown {
     asked_at: Cell<i64>,
     alpha: Rc<Anim>,
     job: RefCell<Option<rt::Job>>,
+    /// For a picture that changes in place (it has covers [ahead]): its place among them.
+    slot: Option<(u64, std::rc::Weak<Images>)>,
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        if let Some((slot, images)) = &self.slot
+            && let Some(images) = images.upgrade()
+        {
+            images.let_go(*slot);
+        }
+    }
 }
 
 /// AsyncImage(model = url, contentScale = Crop) filling [modifier]'s size; nothing is drawn
@@ -323,8 +417,13 @@ struct Shown {
 #[track_caller]
 pub fn async_image(ui: &mut Ui, images: &Rc<Images>, url: Option<&str>, ahead: &[String], modifier: Modifier) {
     let ahead = ahead.to_vec();
-    let shown: Rc<Shown> =
-        ui.remember(|| Shown { url: RefCell::new(String::new()), asked_at: Cell::new(0), alpha: Rc::new(Anim::new(0.0)), job: RefCell::new(None) });
+    let shown: Rc<Shown> = ui.remember(|| Shown {
+        url: RefCell::new(String::new()),
+        asked_at: Cell::new(0),
+        alpha: Rc::new(Anim::new(0.0)),
+        job: RefCell::new(None),
+        slot: (!ahead.is_empty()).then(|| (images.new_slot(), Rc::downgrade(images))),
+    });
     let url = url.map(str::to_string);
     let images = images.clone();
     // Never on the first pass's guess (the window's size): that would load the cover
@@ -336,6 +435,10 @@ pub fn async_image(ui: &mut Ui, images: &Rc<Images>, url: Option<&str>, ahead: &
         let (w, h) = (c.max_w, c.max_h);
         if w <= 0 || h <= 0 || w == zui::geom::INF || h == zui::geom::INF {
             return;
+        }
+        if let Some((slot, _)) = &shown.slot {
+            let keys = std::iter::once(&url).chain(&ahead).map(|u| (u.clone(), w as u32, h as u32)).collect();
+            images.hold(*slot, keys);
         }
         let image = images.cached(&url, w as u32, h as u32);
         let new_url = *shown.url.borrow() != url;
@@ -383,4 +486,85 @@ pub fn async_image(ui: &mut Ui, images: &Rc<Images>, url: Option<&str>, ahead: &
         let alpha = shown.alpha.clone();
         ui.image(&image, ContentScale::Crop, 1.0, Modifier::new().fill_max_size().graphics_layer(move |l, _| l.alpha = alpha.value()));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picture(size: u32) -> Rc<Image> {
+        Image::new(Pixmap::new(size, size).unwrap())
+    }
+
+    /// The Now playing cover keeps the covers it shows and may show next; those of songs before
+    /// go when the window is quiet, unless on screen; other covers stay.
+    #[test]
+    fn trim_lets_go_of_covers_a_changing_picture_no_longer_holds() {
+        let images = Images::new(api::http_agent(), || None);
+        let key = |name: &str| (name.to_string(), 40, 40);
+        let slot = images.new_slot();
+        images.hold(slot, vec![key("song 1"), key("song 2")]);
+        images.insert(key("song 1"), picture(40));
+        images.insert(key("song 2"), picture(40));
+        images.insert(key("album tile"), picture(40));
+        // Next song: song 1 was the previous and is now two back; song 3 is next.
+        images.hold(slot, vec![key("song 2"), key("song 3"), key("song 1")]);
+        images.insert(key("song 3"), picture(40));
+        images.hold(slot, vec![key("song 3"), key("song 4"), key("song 2")]);
+        images.insert(key("song 4"), picture(40));
+        let on_screen = images.cached("song 2", 40, 40);
+        images.hold(slot, vec![key("song 4"), key("song 5"), key("song 3")]);
+        images.trim();
+        let kept = |name: &str| images.memory.borrow().contains_key(&key(name));
+        assert!(!kept("song 1"), "two songs back, not on screen: gone");
+        assert!(kept("song 2"), "still drawn somewhere: kept");
+        assert!(kept("song 3") && kept("song 4"), "the previous and the current");
+        assert!(kept("album tile"), "not the changing picture's: kept");
+        assert_eq!(images.memory_bytes(), 4 * 40 * 40 * 4);
+        drop(on_screen);
+        images.trim();
+        assert!(!images.memory.borrow().contains_key(&key("song 2")));
+        assert_eq!(images.memory_bytes(), 3 * 40 * 40 * 4);
+        // The picture went (the panel closed): what it held goes at the next trim.
+        images.let_go(slot);
+        images.trim();
+        assert_eq!(images.memory_bytes(), 40 * 40 * 4);
+        assert!(kept("album tile"));
+    }
+
+    /// Settled: covers the page shown uses stay (and those decoded since it was built, those a
+    /// picture holds, and those a changing picture may show next); a page left behind's go.
+    #[test]
+    fn settle_keeps_the_covers_of_the_page_shown() {
+        let images = Images::new(api::http_agent(), || None);
+        let key = |name: &str| (name.to_string(), 40, 40);
+        for name in ["playlist row", "home tile", "home row", "next song"] {
+            images.insert(key(name), picture(40));
+        }
+        let slot = images.new_slot();
+        images.hold(slot, vec![key("now playing"), key("next song")]);
+        images.insert(key("now playing"), picture(40));
+        // Home is built: it asks for its covers; one is drawn (held by the display list).
+        images.begin_build();
+        let drawn = images.cached("home tile", 40, 40);
+        images.cached("home row", 40, 40);
+        drop(images.cached("home row", 40, 40));
+        // A cover decoded after the build (read-ahead, or one arriving).
+        images.insert(key("arrived"), picture(40));
+        let held = images.cached("playlist row", 40, 40);
+        images.begin_build();
+        images.cached("home tile", 40, 40);
+        images.cached("home row", 40, 40);
+        images.settle();
+        let kept = |name: &str| images.memory.borrow().contains_key(&key(name));
+        assert!(kept("home tile") && kept("home row"), "the page shown");
+        assert!(kept("now playing") && kept("next song"), "a changing picture's");
+        assert!(kept("playlist row"), "still held by a picture");
+        drop(held);
+        images.settle();
+        assert!(!kept("playlist row"), "a page left behind's");
+        assert!(!kept("arrived"), "not on the page shown since it was built");
+        assert_eq!(images.memory_bytes(), 4 * 40 * 40 * 4);
+        drop(drawn);
+    }
 }

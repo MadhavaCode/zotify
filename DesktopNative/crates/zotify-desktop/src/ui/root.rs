@@ -24,6 +24,7 @@ fn kind(state: &SessionState) -> u64 {
 
 #[track_caller]
 pub fn zotify_root(ui: &mut Ui, app: &Rc<App>, on_quit: Rc<dyn Fn()>) {
+    app.images.begin_build();
     let session = app.session.state.get();
     // The accent follows the playing song's cover; the next and previous covers are worked out
     // ahead, so a song change recolours at once.

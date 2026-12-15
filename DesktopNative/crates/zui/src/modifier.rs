@@ -62,6 +62,8 @@ pub struct LayerValues {
     pub cache: bool,
     /// With [cache]: the content covers its whole area (painted over black).
     pub opaque: bool,
+    /// With [cache]: whose image it is ([Modifier::cached_layer_of]).
+    pub cache_owner: u64,
 }
 
 impl Default for LayerValues {
@@ -79,6 +81,7 @@ impl Default for LayerValues {
             shadow_elevation: 0.0,
             cache: false,
             opaque: false,
+            cache_owner: 0,
         }
     }
 }
@@ -442,9 +445,15 @@ impl Modifier {
     /// Keeps what's inside as an image between frames (LayerValues::cache): moving or fading
     /// it then copies the image instead of painting it again. [opaque]: it covers its area.
     pub fn cached_layer(self, opaque: bool) -> Modifier {
+        self.cached_layer_of(opaque, 0)
+    }
+    /// [cached_layer] whose image belongs to [owner] (e.g. a page): off screen, it's kept only
+    /// while [owner] is one of [crate::render::keep_layers_of]'s.
+    pub fn cached_layer_of(self, opaque: bool, owner: u64) -> Modifier {
         self.push(Mod::Layer(Rc::new(move |l: &mut LayerValues, _| {
             l.cache = true;
             l.opaque = opaque;
+            l.cache_owner = owner;
         })))
     }
     pub fn alpha(self, alpha: f32) -> Modifier {

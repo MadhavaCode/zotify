@@ -14,7 +14,7 @@ use zui::geom::{Point, Rect};
 use zui::lazy::LazyState;
 use zui::modifier::{Align, Arrangement, Modifier, PaddingValues};
 use zui::paint::{Blend, Brush, Shape};
-use zui::ui::{LazyConfig, Ui};
+use zui::ui::{LazyConfig, Ui, hash_key};
 
 use crate::assets::Icon;
 use crate::ui::components::accent::accent;
@@ -72,9 +72,9 @@ pub fn sidebar(
             // Each light is drawn over black (opaque, as the pages are), so while one page turns
             // into another the lights mix exactly as the pages do: straight from one colour to
             // the other, never darker in between.
-            let lights = page_light::current();
-            let reach = lights.iter().filter_map(|(l, _)| l.map(|l| (l.height * scale).min(h))).fold(0.0f32, f32::max);
-            for (light, alpha) in lights {
+            let lights = page_light::lights_by_page();
+            let reach = lights.iter().filter_map(|(_, l, _)| l.map(|l| (l.height * scale).min(h))).fold(0.0f32, f32::max);
+            for (page, light, alpha) in lights {
                 if alpha <= 0.002 || reach <= 0.0 {
                     continue;
                 }
@@ -96,7 +96,8 @@ pub fn sidebar(
                     Brush::vertical(vec![Color::TRANSPARENT, colors::BLACK], gh * 0.55, gh),
                 ]
                 .map(|b| (area, b.resolve(w, reach)));
-                if let Some(image) = zui::paint::fills_image(w, reach, &fills) {
+                // One per page: a new colour (the next song's) replaces that page's image.
+                if let Some(image) = zui::paint::fills_image(hash_key(&("sidebar light", page)), w, reach, &fills) {
                     d.image(image, area, 0.0, alpha.min(1.0));
                 }
             }
