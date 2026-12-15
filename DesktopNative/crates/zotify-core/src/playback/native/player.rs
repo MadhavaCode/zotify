@@ -363,10 +363,18 @@ impl Kept {
         self.start + (self.samples.len() / 2) as i64
     }
 
+    /// Empty from frame [at] on. The room stays: the next song or seek fills the same block
+    /// again (growing it anew each time left the old blocks behind as holes in the heap, ~7 MB
+    /// a skip until the next trim).
     fn reset(&mut self, at: i64) {
         self.samples.clear();
-        self.samples.shrink_to(0);
         self.start = at;
+    }
+
+    /// Empty, and the room given back (nothing is loaded).
+    fn release(&mut self) {
+        self.reset(0);
+        self.samples = VecDeque::new();
     }
 
     fn forget_before(&mut self, frame: i64) {
@@ -679,7 +687,7 @@ impl Player {
         self.next = None;
         self.decoding_next = false;
         self.segments.clear();
-        self.kept.reset(0);
+        self.kept.release();
         self.drain = None;
         self.switch_after_drain = None;
         self.jump_pending = false;
@@ -1385,5 +1393,16 @@ mod tests {
             assert!(kept.samples.iter().enumerate().all(|(i, &v)| v == (first + i) as f32));
         }
         assert_eq!(kept.end() as usize, sent / 2);
+        // A new song or seek reuses the same block; only release gives it back.
+        let room = kept.samples.capacity();
+        kept.reset(77);
+        assert_eq!((kept.start, kept.samples.len(), kept.samples.capacity()), (77, 0, room));
+        for _ in 0..200 {
+            kept.push(&[0.0; 4096]);
+            kept.forget_before(kept.end() - (queue / 2) as i64);
+        }
+        assert_eq!(kept.samples.capacity(), room, "filling it again doesn't grow it");
+        kept.release();
+        assert_eq!((kept.samples.len(), kept.samples.capacity()), (0, 0));
     }
 }
