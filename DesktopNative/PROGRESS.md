@@ -398,3 +398,27 @@ bug list.
 - Tours: `record NAME` / `record off` save every frame drawn as PPM; `frames` also reports the
   pixels painted again. Tests: 82 (+2 ignored that need the bus or a tray).
 
+## 2026-12-14: Zotify's own volume
+
+- **Volume slider** (the user's ask: only the system's volume could be changed): a speaker and a
+  short line at the right of the player bar, before the Now playing switch
+  (`ui/player/bar.rs` `volume_control`), drawn like the seek line (3 dp track; 5 dp, a thumb
+  and the accent under the pointer or while dragging). Click or drag the line; the wheel over
+  the speaker or the line steps 5 % a notch (touchpad smooth); the speaker mutes and unmutes.
+  Turning it all the way down mutes and keeps the level from before the drag, so unmuting
+  brings that back. A click, a notch or a mute glides the fill (the seek click's spring).
+- **Model** (`zotify-core/src/playback/volume.rs`): `VolumeLevel { level, muted }` (level never
+  0), applied to mpv at once (`AudioEngine::set_volume`: the `volume` property, 0–100, which
+  mpv applies as a cubic gain, so half way sounds about half as loud) and when mpv starts.
+  Saved 400 ms after the last change, and on quit, to `volume.json` in the state folder; a
+  broken or zero file means full volume. Per device: not part of shared playback.
+  `ZOTIFY_TEST_VOLUME` still pins mpv's volume for silent tests.
+- **MPRIS**: `Volume` is now Zotify's own (was a fixed 1.0): read and write, announced in
+  whole percent when it changes.
+- **Icons**: `volume_up`, `volume_off` from Material Symbols Rounded (FILL 1, wght 400, opsz 24,
+  the set the other icons come from; the two contours each glyph draws both ways are left
+  out, as in the others); `volume_down` is `volume_up` without its outer wave, so the speaker
+  doesn't shift as the level crosses half.
+- Checked: tours at 1876×1036 and 720×520 (rest, hover, click, mute, unmute, wheel, drag to 0;
+  the narrowest window still fits: the line is 112 dp); a drag costs ~3.5 ms a frame (quick
+  build); 84 unit tests (new: mute and restore, the saved file, MPRIS's Volume change); clippy.
