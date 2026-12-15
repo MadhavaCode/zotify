@@ -4,7 +4,9 @@
 //! lives in [crate::playback::queue].
 //!
 //! Call everything from the main thread. Events arrive through [Listener], on the main thread
-//! too. libmpv is loaded (dlopen) and started on first use, so nothing runs until something plays.
+//! too. libmpv is loaded (dlopen) and started on first use, so nothing runs until something plays,
+//! and let go again ([MpvEngine::rest]) while nothing needs it. Zotify's own player
+//! ([crate::playback::native]) plays MP3s; mpv is there for anything it can't.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -14,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::playback::engine::Listener;
 use crate::rt::{self, MainHandle};
 
 pub const NONE: i64 = i64::MIN;
@@ -37,23 +40,6 @@ const END_REASON_ERROR: c_int = 4;
 const OBSERVE_PAUSE: u64 = 1;
 const OBSERVE_BUFFERING: u64 = 2;
 const OBSERVE_IDLE: u64 = 3;
-
-/// What the queue hears from the engine (on the main thread).
-pub trait Listener {
-    /// The song with [key] started (it was loaded, or the lined-up song followed on).
-    fn on_started(&self, key: i64, followed_on: bool);
-    /// The current song is ready; its length is known.
-    fn on_loaded(&self, duration_ms: i64);
-    /// The song with [key] couldn't be played ([reason] is mpv's).
-    fn on_failed(&self, key: i64, reason: String);
-    /// The last song ended with nothing lined up after it.
-    fn on_idle(&self);
-    fn on_paused_changed(&self, paused: bool);
-    /// Waiting for data (the server's drive waking up, a slow connection).
-    fn on_buffering_changed(&self, buffering: bool);
-    /// A seek finished, or playback (re)started: the position jumped.
-    fn on_position_jumped(&self);
-}
 
 // The parts of libmpv's C API (mpv/client.h) that Zotify uses.
 type Handle = *mut c_void;
@@ -107,7 +93,8 @@ struct Lib {
 }
 
 // SAFETY: the function pointers are plain C functions; libmpv's client API is thread-safe
-// (documented in client.h), and the library stays loaded for the process's life.
+// (documented in client.h), and the library stays loaded while any Arc<Lib> holds it (each
+// handle's threads keep one until the handle is destroyed).
 unsafe impl Send for Lib {}
 unsafe impl Sync for Lib {}
 
@@ -216,10 +203,10 @@ enum Event {
 
 thread_local! {
     /// The engine, for events posted from mpv's thread (they can't carry an Rc).
-    static ENGINE: RefCell<Weak<AudioEngine>> = const { RefCell::new(Weak::new()) };
+    static ENGINE: RefCell<Weak<MpvEngine>> = const { RefCell::new(Weak::new()) };
 }
 
-pub struct AudioEngine {
+pub struct MpvEngine {
     /// Fixed volume (0–100) for silent testing: then [set_volume] changes nothing.
     test_volume: Option<i32>,
     /// Zotify's own volume (0–100, mpv's scale, which it hears as cubic: half way sounds about
@@ -230,6 +217,8 @@ pub struct AudioEngine {
     lib: RefCell<Option<Arc<Lib>>>,
     handle: Cell<Option<Ctx>>,
     event_thread: RefCell<Option<JoinHandle<()>>>,
+    /// The thread shutting mpv down after [Self::rest], while it runs.
+    rest_thread: RefCell<Option<JoinHandle<()>>>,
     /// mpv's playlist entry ids → queue keys. Written on the main thread, read on mpv's.
     keys: Arc<Mutex<HashMap<i64, i64>>>,
     /// Queue key of the song loaded now, and of the one lined up after it.
@@ -240,9 +229,9 @@ pub struct AudioEngine {
     next_entry: Cell<i64>,
 }
 
-impl AudioEngine {
+impl MpvEngine {
     pub fn new(test_volume: Option<i32>) -> Rc<Self> {
-        let engine = Rc::new(AudioEngine {
+        let engine = Rc::new(MpvEngine {
             test_volume,
             volume: Cell::new(100.0),
             main: rt::main_handle(),
@@ -250,6 +239,7 @@ impl AudioEngine {
             lib: RefCell::new(None),
             handle: Cell::new(None),
             event_thread: RefCell::new(None),
+            rest_thread: RefCell::new(None),
             keys: Arc::new(Mutex::new(HashMap::new())),
             current_key: Cell::new(NONE),
             next_key: Cell::new(NONE),
@@ -411,6 +401,59 @@ impl AudioEngine {
         }
     }
 
+    /// Shuts mpv down and lets libmpv go while nothing needs it (paused a while): its threads,
+    /// buffers and the libraries it brought in leave memory. The next [Self::load] starts it
+    /// again (a fraction of a second). Shutting down happens on a thread of its own, so this
+    /// returns at once; the volume is kept for next time.
+    pub fn rest(&self) {
+        if self.handle.get().is_none() {
+            // Loaded but never started (or already resting): just let the library go.
+            self.lib.borrow_mut().take();
+            return;
+        }
+        self.stop();
+        let ctx = self.handle.take();
+        let lib = self.lib.borrow_mut().take();
+        let thread = self.event_thread.borrow_mut().take();
+        let (Some(ctx), Some(lib)) = (ctx, lib) else {
+            return;
+        };
+        // mpv stops, its event thread sees that and ends; only then is the handle destroyed
+        // (destroying it while that thread still waits on it would hang).
+        command(&lib, ctx, &["quit"]);
+        let spawned = std::thread::Builder::new().name("mpv-rest".into()).stack_size(256 * 1024).spawn(move || {
+            if let Some(thread) = thread {
+                let _ = thread.join();
+            }
+            // SAFETY: the event thread has ended, so nothing else uses the handle; it's
+            // destroyed exactly once.
+            unsafe { (lib.terminate_destroy)(ctx.raw()) };
+            // The last reference: libmpv is unloaded, and with it the libraries only it needed.
+            drop(lib);
+            // What mpv used goes back to the system, not just to the allocator.
+            // SAFETY: malloc_trim only walks glibc's own heap.
+            unsafe { libc::malloc_trim(0) };
+        });
+        match spawned {
+            Ok(thread) => *self.rest_thread.borrow_mut() = Some(thread),
+            Err(e) => eprintln!("Couldn't shut libmpv down: {e}"),
+        }
+    }
+
+    /// Nothing is being shut down or unloaded right now (after [Self::rest]).
+    pub fn settled(&self) -> bool {
+        let done = self.rest_thread.borrow().as_ref().is_none_or(|t| t.is_finished());
+        if done && let Some(thread) = self.rest_thread.borrow_mut().take() {
+            let _ = thread.join();
+        }
+        done
+    }
+
+    /// Whether libmpv is running now (tests, measuring).
+    pub fn is_running(&self) -> bool {
+        self.handle.get().is_some()
+    }
+
     /// Shuts mpv down (Zotify is quitting). Waits at most a couple of seconds.
     pub fn release(&self) {
         let Some(ctx) = self.handle.take() else {
@@ -463,15 +506,31 @@ impl AudioEngine {
             return Err("libmpv couldn't start".into());
         }
         let ctx = Ctx(handle);
+        // The song's data goes into a file (deleted as soon as it's made) instead of memory:
+        // the whole song is still kept (seeking back never fetches it again), but it sits in
+        // the system's file cache, which it can reclaim, not in Zotify (~15 MB less playing).
+        let cache_dir = crate::dirs::cache().join("audio");
+        let _ = std::fs::create_dir_all(&cache_dir);
+        let cache_dir = cache_dir.to_string_lossy().into_owned();
         let volume = match self.test_volume {
             Some(fixed) => fixed.to_string(),
             None => format!("{:.2}", self.volume.get()),
         };
-        let options: [(&str, &str); 20] = [
+        let options: &[(&str, &str)] = &[
             // Ignore your own mpv settings and scripts: Zotify only plays audio, its own way.
             ("config", "no"),
             ("load-scripts", "no"),
             ("ytdl", "no"),
+            // None of mpv's built-in scripts either (each is a Lua interpreter on a thread of
+            // its own: on-screen controls, stats, console, menus, auto profiles).
+            ("osc", "no"),
+            ("load-stats-overlay", "no"),
+            ("load-console", "no"),
+            ("load-auto-profiles", "no"),
+            ("load-select", "no"),
+            ("load-commands", "no"),
+            ("load-positioning", "no"),
+            ("load-context-menu", "no"),
             ("terminal", "no"),
             ("input-default-bindings", "no"),
             ("vid", "no"),
@@ -485,15 +544,17 @@ impl AudioEngine {
             // Open the next song before this one ends, and join them without a gap.
             ("prefetch-playlist", "yes"),
             ("gapless-audio", "weak"),
-            // Keep the whole song in memory once loaded, so seeking back never fetches it again.
+            // Keep the whole song once loaded, so seeking back never fetches it again.
             ("cache", "yes"),
+            ("cache-on-disk", "yes"),
+            ("demuxer-cache-dir", &cache_dir),
             ("demuxer-max-bytes", "40MiB"),
             ("demuxer-max-back-bytes", "40MiB"),
             ("hr-seek", "yes"),
             ("volume", &volume),
             ("volume-max", "100"),
         ];
-        for (name, value) in options {
+        for &(name, value) in options {
             let name = cstring(name);
             let value = cstring(value);
             // SAFETY: valid handle and C strings.

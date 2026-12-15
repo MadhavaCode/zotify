@@ -1,4 +1,6 @@
+pub mod engine;
 pub mod mpv;
+pub mod native;
 pub mod queue;
 pub mod scrobbler;
 pub mod shuffle;

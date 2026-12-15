@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dirs;
 use crate::flow::StateFlow;
-use crate::playback::mpv::AudioEngine;
+use crate::playback::engine::AudioEngine;
 use crate::rt::{self, Job};
 
 /// Changes are written this long after the last one (a drag sends many).

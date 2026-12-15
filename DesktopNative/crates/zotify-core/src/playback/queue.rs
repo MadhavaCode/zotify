@@ -18,7 +18,7 @@ use crate::data::error::AppError;
 use crate::data::models::Song;
 use crate::data::repository::MusicRepository;
 use crate::flow::{Events, StateFlow};
-use crate::playback::mpv::{AudioEngine, Listener};
+use crate::playback::engine::{AudioEngine, Listener};
 use crate::playback::scrobbler::Scrobbler;
 use crate::playback::shuffle;
 use crate::playback::source::QueueSource;
@@ -684,6 +684,19 @@ impl PlaybackQueue {
         }
         self.line_up_next();
         self.publish();
+    }
+
+    /// Lets the audio player go while paused ([AudioEngine::rest]): the song waits where it is,
+    /// as after a restart, and Play loads it again from there. Nothing on screen changes.
+    pub fn rest_audio(&self) {
+        if self.play_when_ready.get() {
+            return;
+        }
+        if self.loaded.get() && self.error.borrow().is_none() {
+            self.unload(Some(self.position_ms()));
+            self.publish();
+        }
+        self.engine.rest();
     }
 
     /// Nothing loaded: the current song waits at [rest_at_ms] (None: where it rests) until play.
