@@ -136,7 +136,8 @@ impl<S: Shell> Host<S> {
             engine: Engine::new(crate::ui::theme::colors::BLACK),
             open: None,
             context: None,
-            wanted: true,
+            // ZOTIFY_TEST_START_CLOSED=1 starts as if the window had been closed (measuring).
+            wanted: std::env::var_os("ZOTIFY_TEST_START_CLOSED").is_none(),
             dirty,
             redraw_requested: false,
             mods: ModifiersState::empty(),

@@ -183,6 +183,11 @@ impl Images {
         });
     }
 
+    /// Bytes of decoded covers kept in memory.
+    pub fn memory_bytes(&self) -> usize {
+        self.memory_bytes.get()
+    }
+
     /// The window closed: decoded covers go (the disk cache stays).
     pub fn release(&self) {
         self.memory.borrow_mut().clear();

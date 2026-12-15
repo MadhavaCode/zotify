@@ -21,6 +21,8 @@
 //!                      their CPU time and the pixels painted again
 //!   record NAME        from now on every frame drawn is saved as DIR/NAME-NNN.ppm (frame by
 //!                      frame); `record off` stops
+//!   close | open       as closing the window (everything it lets go, let go) and opening it
+//!   mem LABEL          prints the process's memory (resident, anonymous, file-backed)
 //!   quit
 //! Safety: quits after 2 minutes without a command, and if memory passes 2.5 GB.
 
@@ -65,6 +67,8 @@ struct Tour {
     revealing: Option<Instant>,
     /// `record`: the name frames are saved under and how many so far.
     recording: Option<(String, u32)>,
+    /// `close`: no window, so no frames.
+    closed: bool,
 }
 
 fn rss_bytes() -> u64 {
@@ -90,7 +94,7 @@ impl Tour {
                     None => self.engine.clear_focus(),
                 }
             }
-            if self.dirty.get() || self.draw_dirty.get() {
+            if !self.closed && (self.dirty.get() || self.draw_dirty.get()) {
                 let rebuild = self.dirty.replace(false);
                 self.draw_dirty.set(false);
                 let (w, h) = self.px();
@@ -366,6 +370,39 @@ impl Tour {
                     self.recording = Some((rest.to_string(), 0));
                 }
             }
+            "close" => {
+                // What the window's host and the shell do when the window closes.
+                self.closed = true;
+                self.app.sync.set_watched(false);
+                self.app.queue.save();
+                self.app.images.release();
+                self.app.audio_rest.window_shown(false);
+                self.engine.reset();
+                self.engine.release();
+                crate::system::libc::trim_memory();
+            }
+            "open" => {
+                self.closed = false;
+                self.app.sync.set_watched(true);
+                self.app.audio_rest.window_shown(true);
+                self.dirty.set(true);
+                self.pump(50);
+            }
+            "mem" => {
+                let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+                let field = |name: &str| status.lines().find(|l| l.starts_with(name)).and_then(|l| l.split_whitespace().nth(1)).unwrap_or("?").to_string();
+                println!("mem {rest}: rss {} kB, anon {} kB, file {} kB", field("VmRSS:"), field("RssAnon:"), field("RssFile:"));
+                let (frames, scratch, shadows, layers) = self.engine.memory();
+                let (fills, n) = zui::paint::fill_images_memory();
+                println!(
+                    "  images: window+layers {} kB, scratch {} kB, shadows {} kB, {layers} layers; fill images {} kB x{n}; covers {} kB",
+                    frames / 1024,
+                    scratch / 1024,
+                    shadows / 1024,
+                    fills / 1024,
+                    self.app.images.memory_bytes() / 1024
+                );
+            }
             "quit" => return Ok(false),
             other => return Err(format!("unknown command {other}")),
         }
@@ -397,6 +434,8 @@ pub fn run(file: &Path, shots: &Path) -> i32 {
     let _ = std::fs::create_dir_all(shots);
     let app = App::new();
     crate::connect_playback(&app, None, None);
+    // As the window being open (Zotify lets the audio player go later then).
+    app.audio_rest.window_shown(true);
     let revealing = app.signed_in().then(Instant::now);
     let hold = revealing.is_some();
     if hold {
@@ -413,6 +452,7 @@ pub fn run(file: &Path, shots: &Path) -> i32 {
         frames_drawn: 0,
         painted_px: 0,
         recording: None,
+        closed: false,
         frame_ms: (0.0, 0.0),
         shots: shots.to_path_buf(),
         quit: Rc::new(Cell::new(false)),

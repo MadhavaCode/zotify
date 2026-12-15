@@ -438,6 +438,14 @@ fn paint_fills(w: u32, h: u32, fills: &[(Rect, Fill)]) -> Option<Pixmap> {
     Pixmap::from_vec(data, tiny_skia::IntSize::from_wh(w, h)?)
 }
 
+/// Bytes in the kept fill images, and how many.
+pub fn fill_images_memory() -> (usize, usize) {
+    FILL_IMAGES.with(|kept| {
+        let kept = kept.borrow();
+        (kept.iter().map(|(_, i)| (i.width() * i.height() * 4) as usize).sum(), kept.len())
+    })
+}
+
 /// Lets the kept fill images go (the window closed).
 pub fn release_fill_images() {
     FILL_IMAGES.with(|kept| kept.borrow_mut().clear());

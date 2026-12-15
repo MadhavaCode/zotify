@@ -171,6 +171,11 @@ impl Engine {
         damage
     }
 
+    /// What the renderer holds (see [Renderer::memory]).
+    pub fn memory(&self) -> (usize, usize, usize, usize) {
+        self.renderer.memory()
+    }
+
     /// Frees memory while the window is closed (next frame paints everything).
     pub fn release(&mut self) {
         self.renderer.release();

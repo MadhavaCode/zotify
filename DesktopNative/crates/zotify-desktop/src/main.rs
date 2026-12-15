@@ -6,6 +6,7 @@
 
 mod app;
 mod assets;
+mod audio_rest;
 mod host;
 mod names;
 mod system;
@@ -65,6 +66,7 @@ impl Shell for ZotifyShell {
     fn window_shown(&mut self, shown: bool) {
         // While the window is open, Zotify follows what your other devices play, live.
         self.app.sync.set_watched(shown);
+        self.app.audio_rest.window_shown(shown);
         if !shown {
             // Closing the window saves where you are and shares it with your other devices.
             self.app.queue.save();
@@ -248,6 +250,8 @@ fn set_up_clipboard() {
 fn main() {
     let started = Instant::now();
     system::libc::limit_malloc_arenas();
+    system::memory::note_lasting_mappings();
+    system::libc::no_gl_driver();
     let args: Vec<String> = std::env::args().collect();
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     if let Some(file) = arg("--tour") {

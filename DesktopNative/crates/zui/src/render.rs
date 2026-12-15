@@ -146,6 +146,22 @@ impl Renderer {
         self.frame.as_ref()
     }
 
+    /// Bytes held in images: (window/layer images, scratch buffers, shadow masks, cached layers).
+    pub fn memory(&self) -> (usize, usize, usize, usize) {
+        let px = |p: &Pixmap| p.data().len();
+        let mut m = (
+            self.frame.as_ref().map(px).unwrap_or(0),
+            self.scratch.as_ref().map(px).unwrap_or(0),
+            self.shadows.values().map(|p| px(p)).sum(),
+            self.caches.len(),
+        );
+        for c in self.caches.values() {
+            let s = c.renderer.memory();
+            m = (m.0 + s.0, m.1 + s.1, m.2 + s.2, m.3 + s.3);
+        }
+        m
+    }
+
     /// Forgets everything (the window closed): memory back, next frame paints in full.
     pub fn release(&mut self) {
         self.frame = None;

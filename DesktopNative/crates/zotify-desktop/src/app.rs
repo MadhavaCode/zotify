@@ -11,12 +11,13 @@ use zotify_core::data::repository::MusicRepository;
 use zotify_core::data::session_store::{SessionState, SessionStore};
 use zotify_core::data::urls;
 use zotify_core::dirs;
-use zotify_core::playback::mpv::AudioEngine;
+use zotify_core::playback::engine::AudioEngine;
 use zotify_core::playback::queue::PlaybackQueue;
 use zotify_core::playback::store::QueueStore;
 use zotify_core::playback::volume::Volume;
 use zotify_core::sync::queue_sync::QueueSync;
 
+use crate::audio_rest::AudioRest;
 use crate::system::cover_files::CoverFiles;
 use crate::ui::components::accent::Accents;
 use crate::ui::images::Images;
@@ -34,6 +35,8 @@ pub struct App {
     pub volume: Rc<Volume>,
     pub sync: Rc<QueueSync>,
     pub queue: Rc<PlaybackQueue>,
+    /// Lets the audio player go while paused a while.
+    pub audio_rest: Rc<AudioRest>,
     pub images: Rc<Images>,
     pub accents: Rc<Accents>,
     pub cover_files: Rc<CoverFiles>,
@@ -69,10 +72,11 @@ impl App {
             c().and_then(|cr| network::network_problem(&cr.host())).unwrap_or_else(|| AppError::Server("This song couldn't be loaded.".to_string()))
         };
         let queue = PlaybackQueue::new(repository.clone(), QueueStore::new(dirs::state()), engine.clone(), stream_url, playback_error, sync.clone());
+        let audio_rest = AudioRest::new(queue.clone(), engine.clone());
         let images = Images::new(agent.clone(), credentials.clone());
         let accents = Accents::new(images.clone());
         let cover_files = CoverFiles::new(agent, credentials);
-        let app = Rc::new(App { session, repository, playlists, favorites, engine, volume, sync, queue, images, accents, cover_files });
+        let app = Rc::new(App { session, repository, playlists, favorites, engine, volume, sync, queue, audio_rest, images, accents, cover_files });
         // The link's sockets check other devices against the login: keep their key current, so
         // after signing out nothing links (DeviceLink.kt reads the login for each connection).
         let link_sync = app.sync.clone();
