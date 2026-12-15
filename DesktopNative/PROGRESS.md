@@ -422,3 +422,117 @@ bug list.
 - Checked: tours at 1876×1036 and 720×520 (rest, hover, click, mute, unmute, wheel, drag to 0;
   the narrowest window still fits: the line is 112 dp); a drag costs ~3.5 ms a frame (quick
   build); 84 unit tests (new: mute and restore, the saved file, MPRIS's Volume change); clippy.
+
+## 2026-12-15: Using almost nothing in the background
+
+The user's ask: with the window closed Zotify held 162 MB (210 MB open), more than Hyprland;
+playing in the background should cost practically nothing. Where it went: libmpv (its whole
+media stack, ~80 MB once loaded, ~1 wake-up a second even paused), the NVIDIA GL driver that
+libmpv's libGL dragged in (48 MB, though nothing is drawn with it), and pages the program had
+touched once and never gave back.
+
+- **Zotify's own audio player** (`zotify-core/src/playback/native/`), one thread
+  (`zotify-audio`, 256 KB stack) plus one per song being fetched:
+  - `fetch.rs`: the song is fetched into a nameless file (`O_TMPFILE` in the cache folder, so
+    nothing is left behind and it isn't in memory); Range requests follow where the decoder
+    reads (a seek far ahead jumps there, the rest is filled in after); a lost connection is
+    retried from the byte it reached (0.5/1/2/5/10 s apart, given up after 45 s); a 4xx is
+    final. The next song is fetched once the current one is all here.
+  - `codec.rs`: the file's first bytes say what it is (`OggS` → Opus, `ID3`/frame sync → MP3;
+    the library's files are 99.8 % Opus with an `.mp3` name). Each library is loaded with
+    `dlopen` the first time a song needs it: **libopus** (`opus.rs`) or **libmpg123**
+    (`mpg123.rs`, feed mode). Anything else goes to libmpv.
+  - `opus.rs`: Ogg pages read here (CRC checked, packets across pages, other streams in the
+    file ignored); RFC 7845 timing: the pre-skip dropped, time counted from the stream's
+    starting granule (the library's start at 24, not 0), the end cut where the last page
+    says; the head's output gain applied. Length from the file's last page once its last
+    bytes are here (reported then; the server's length until). Seeking: interpolation search
+    on page granules (1–3 reads), decoding 200 ms early so the decoder has settled.
+  - `pulse.rs`: a PulseAudio native-protocol client over `$XDG_RUNTIME_DIR/pulse/native`
+    (pipewire-pulse speaks it): auth by cookie, one float32 stereo playback stream
+    (`media.role=music`), cork, flush, drain, latency, writes at an absolute index. Asks for
+    2 s queued, 1 s per request, starts after 300 ms (the server grants 3 s), so the thread
+    wakes ~2.5 times a second while playing.
+  - `player.rs`: the poll loop (an eventfd for commands, the server's socket, two timers).
+    Gapless: the next song is decoded into the same stream right after the current one, and
+    its start is reported when it's heard (the boundary checked from the server's read
+    position); a song at another rate gets its own stream after the current drains (~90 ms).
+    The volume is applied when sending and **rewritten into what's queued** (absolute-index
+    writes from 30 ms past the read position, at most every 100 ms while dragging), so a
+    change is heard at once with a 3 s queue. Changing or clearing the next song after its
+    start is queued cuts it back out (a rewrite that ends at the boundary). The server counts
+    rewritten bytes against what it asked for and asks for them again: those requests are
+    not refilled (and a guard tops the queue up if it ever runs low with nothing owed).
+    Positions: the server's read index minus its latency, smoothed over the last 8 replies,
+    never shown going back after a seek or resume. The sound server going away (or ending
+    the stream) → connect again and carry on from the same place, paused or playing; a 4th
+    time within 20 s → libmpv takes the song.
+  - `engine.rs` (`AudioEngine`, what the queue talks to): Zotify's player first; libmpv for a
+    song it can't play (from the position reached, or where it was to start), and for
+    everything if it can't run here (no sound server); `ZOTIFY_AUDIO=mpv` forces libmpv.
+    libmpv is loaded only then and let go at the next song Zotify's player takes.
+- **libmpv when it is used**: `__GLX_VENDOR_LIBRARY_NAME=none` (no NVIDIA driver for a player
+  that draws nothing), its Lua scripts off, its cache on disk.
+- **Resting** (`zotify-desktop/src/audio_rest.rs`): paused 10 s with the window closed (3 min
+  open), the audio player shuts down (thread, connection, libraries; play picks up from the
+  same place, ~0.3 s). Then, once nothing is loading or unloading a library (`settled`), the
+  allocator's free memory and every clean read-only file page go back
+  (`system/memory.rs` `release(Scope::All)`: `MADV_DONTNEED` on private read-only file
+  mappings with no written pages; they come back from the page cache when touched).
+- **While playing closed**: 3 s after the window closes, and 10 s after each song starts, the
+  program's own code pages and those of the libraries it was linked with go back
+  (`Scope::Lasting`: only files mapped before `main` ran, recorded first thing in `main`;
+  they're never unmapped, so this can't race a library being loaded on another thread).
+- **No new crates**: libopus and libmpg123 are system libraries loaded at run time (like
+  libmpv); libopus is required by PipeWire's audio and ffmpeg, libmpg123 by libsndfile.
+- **Checked** (all silent, `ZOTIFY_TEST_VOLUME=0`; every song under 30 s of listening):
+  - a capture of every frame sent (`ZOTIFY_TEST_CAPTURE`) checked against an independent
+    decode of each song (a separate Ogg reader + libopus in Python, libmpg123 for MP3):
+    **bit-exact** for plain playing, joins and rewrites; after a seek or a reconnect libopus
+    differs by ≤ 3e-8 (−150 dB) for a few packets while it settles;
+  - real server: play, seek, volume ×3 (46 rewrites), next, gapless roll-over, previous, pause;
+    queue never above 3.00 s;
+  - a local test server (Range, no Range, a connection cut mid-song, 404, a 3 s spin-up, a
+    trickle slower than the bitrate) through the real `AudioEngine`: all recovered or failed
+    as they should; Opus → MP3 and 48 → 44.1 kHz roll-overs; changing and clearing the next
+    song after its start was queued (the cut joins cleanly); seek while paused; 42 loads in
+    3 s and 10 rest/start cycles (no thread, file or memory left behind); our stream killed by
+    the sound server while playing, while paused, and 4 times in a row;
+  - the server offline: play waits quietly (1 CPU tick in 75 s) and fails after ~60 s;
+  - unit tests: Ogg pages and CRC, an Opus file made with libopus's encoder (stream starts at
+    0, 24, 5000; tags across pages; an end inside the last packet): exact length, the first
+    sample lined up with the encoded signal, seeks bit-exact with playing straight through.
+- **Tools kept** for testing the player again: `examples/engine_probe.rs` (a script of steps on
+  the real `AudioEngine`, silent), `tools/audio/song_server.py` (a local Range server that can
+  ignore ranges, fail, cut, stall or trickle on purpose), `tools/audio/verify.py` (checks a
+  `ZOTIFY_TEST_CAPTURE` file frame by frame against independent decodes),
+  `examples/stream_probe.rs` (signed URLs from the dev login, for fetching test songs).
+- **Measured** (CPU capped at 30 % = ~1.5 GHz, the user's setting; earlier numbers in this file
+  are from the same cap unless they say otherwise):
+  - installed build, window closed, idle: **5.8 MB RSS** (2.1 MB anon), 0 CPU ticks and 5
+    wake-ups in 60 s (was 162 MB with libmpv loaded);
+  - dev build, window closed, playing Opus: **0.80 % of one core** (libopus decoding alone is
+    0.74 % at this clock), the audio thread wakes ~2.5 times a second, every other thread 0;
+    ~10.6 MB RSS (2.4 MB anon) before the 10 s release (was 155 MB);
+  - dev build, paused 14 s with the window closed (rested): 4.7 MB RSS, 0 ticks, 0 wake-ups;
+    play again: from the exact position in ~0.3 s;
+  - binary 14.3 MB (T9: under 15).
+- **Morning follow-up** (the music server was offline from ~01:45, so a stand-in server on
+  127.0.0.1 with throwaway folders; same silence and limits):
+  - **One malloc arena** (was two): `malloc_trim` hands back the free top of the main arena
+    only; the second arena's top kept up to twice the largest buffer freed lately (~2 MB after
+    playing, or after closing the window). One arena: closed after browsing 4.7 MB anon
+    (6.4–8.1 with two); after play → rest it's back where it started (2.3–2.4 MB, three
+    cycles, against 4.1 MB with two). Frame costs identical (offscreen tours, 3 alternating
+    runs each: 6225 vs 6227 ms of frame CPU). Fixed malloc thresholds were tried too (same
+    memory win) and rejected: tab switches +15 % CPU a frame.
+  - **Kept audio grows in steps** (`Kept::push`): the ring that keeps the queued 3 s for
+    volume rewrites doubled as it grew (2.3 MB, all of it touched as the ring turns); now
+    ~1.2 MB. Capture check after it: 73 rewrites + a gapless join, bit-exact.
+  - Loading libopus by full path to skip the loader's cache was tried and dropped: glibc 2.44
+    keeps `/etc/ld.so.cache` mapped from startup in every process anyway.
+  - **Installed build, window closed** (30 % CPU cap): idle 5.3 MB RSS; playing **11.5 MB**
+    (4.5 anon + 7.0 file, flat from 12 s to 120 s, no page faults after 12 s), **96 ticks in
+    120 s = 0.8 % of one core**, ~4 wake-ups/s (audio ~2.5, the rest shared playback's poll);
+    paused → rested **4.5 MB**. While playing, 3.6 MB of the file pages are the program's own
+    code that playing and shared playback's 10 s poll touch (shared with the file cache).
