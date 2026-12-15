@@ -134,6 +134,33 @@ pub fn tailscale_address() -> Option<Ipv4Addr> {
     found
 }
 
+/// ZOTIFY_TRACE_LINK=1: every message in and out, on stderr (songs and ids left out: only
+/// their count), for testing.
+fn trace(way: &str, text: &str) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("ZOTIFY_TRACE_LINK").is_some()) {
+        return;
+    }
+    for line in text.lines() {
+        let shown = match serde_json::from_str::<serde_json::Value>(line) {
+            Ok(serde_json::Value::Object(mut map)) => {
+                if let Some(serde_json::Value::Array(songs)) = map.get("songs") {
+                    let count = songs.len();
+                    map.insert("songs".into(), serde_json::Value::from(count));
+                }
+                if let Some(serde_json::Value::Array(ids)) = map.get("ids") {
+                    let count = ids.len();
+                    map.insert("ids".into(), serde_json::Value::from(count));
+                }
+                serde_json::Value::Object(map).to_string()
+            }
+            _ => line.to_string(),
+        };
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() % 100_000);
+        eprintln!("link {way} {ms:05}: {shown}");
+    }
+}
+
 /// One line (without its end), or None at the end of the stream. Longer than [max]: an error.
 fn read_line(input: &mut impl BufRead, max: usize) -> std::io::Result<Option<String>> {
     let mut buffer = Vec::new();
@@ -667,6 +694,7 @@ fn write_loop(connection: Arc<Connection>, mut output: TcpStream) {
                 text.push('\n');
             }
         }
+        trace("out", &text);
         if output.write_all(text.as_bytes()).and_then(|_| output.flush()).is_err() {
             return;
         }
@@ -712,6 +740,7 @@ fn run_connection(shared: &Arc<Shared>, socket: TcpStream, dialer: bool) -> bool
         let mut received_songs: HashMap<String, Song> = HashMap::new();
         while let Ok(Some(line)) = read_line(&mut input, MAX_LINE) {
             connection.heard_at.store(now_ns(), Ordering::Release);
+            trace("in", &line);
             // Something newer than this app understands is skipped.
             let Ok(frame) = serde_json::from_str::<Frame>(&line) else {
                 continue;
