@@ -536,3 +536,142 @@ touched once and never gave back.
     120 s = 0.8 % of one core**, ~4 wake-ups/s (audio ~2.5, the rest shared playback's poll);
     paused → rested **4.5 MB**. While playing, 3.6 MB of the file pages are the program's own
     code that playing and shared playback's 10 s poll touch (shared with the file cache).
+
+## 2026-12-15 (afternoon): memory that comes back after another device's changes
+
+The user's report: likes and Up next reorders from the phone while the laptop plays are fine,
+but a skip, a step back, a seek back, or quickly handing play between the phone and the
+laptop raised the laptop's memory ~10 MB once, and it never came down until Zotify was quit.
+Shared playback itself keeps working exactly as before (no change in `sync/`).
+
+- **Reproduced offscreen**: a tour (the real UI at 1876×1036, dev names, silent) linked to
+  `sync_device` as the phone on a test port; the phone skips 3 times, seeks back and takes
+  over 3 times, the tour's Play button takes back, three rounds. Old build: 38 → 66 MB anon at
+  the first skip, 74.7 MB at the peak, 68 MB at the end. Playback wasn't the cause (window
+  closed, the same steps rested back to ~3 MB anon every round); the window was. Every
+  song change or play/pause is an animation, and four things kept what those frames made:
+  - **Shadow images**: kept by key, and a key includes the colour and sub-pixel position, so
+    a colour fade or a slide made a new image each frame (up to 48 kept, cleared only past
+    48): 0.9 → 14 MB.
+  - **Glow (fill) images**: the last 6 kept whatever they were; old songs' page glows stayed
+    (each up to 3.3 MB at this size): up to 15 MB.
+  - **The renderer's scratch buffer** stayed at its largest (up to 12 MB).
+  - **The allocator** kept freed big images for reuse (after big frees glibc serves big blocks
+    from its heap): 18–24 MB that `malloc_trim` returns. Covers also crept up 0.35 MB a
+    skip toward their 16 MB cap (the Now playing panel's next/previous covers decoded ahead).
+- **Fixes** (nothing on screen changes; checked pixel by pixel):
+  - `zui/src/render.rs`: shadow images are kept while on screen (`shadows_shown`, worked out
+    when the display list is flattened) or drawn in the last 30 frames (`SHADOW_FRAMES_KEPT`,
+    so a slide that comes back reuses them), at most 48 (`SHADOWS_KEPT`). Building a big one
+    is cheaper too: inside the blur and corners every pixel is the same (filled, not worked
+    out), and above 60 000 px it's made in row bands on up to 4 threads (bit-exact with the
+    old per-pixel loop: `shadow_inside_is_exact`, 36 shapes). A Now playing cover's
+    shadow: ~2.5 → ~1 ms.
+  - `zui/src/paint.rs`: each glow says where it's drawn (`fills_image(site, …)`: the page
+    glow by its place in the tree, the sidebar's by page); per recorded frame
+    (`begin_record`/`end_record`) a glow is kept if it was used this frame, or it lasted
+    more than one frame and hasn't been replaced at its place (a colour fade's in-between
+    glows go at once, two pages crossing keep both); at most 6.
+  - `ui/images.rs`: covers a picture asks for ahead (`async_image` `ahead`) are held in a
+    slot while it's shown; `Images::trim` lets go of those no picture holds any more and
+    that nothing else uses. Ordinary covers stay cached (16 MB cap, as before).
+  - `zotify-desktop/src/quiet.rs` (`QuietTrim`): a frame is busy while an animation runs or
+    when it repaints at least 1/16 of the window; 1.5 s after the last busy frame (one timer
+    per burst, nothing while idle; the progress line's small repaints don't count) the
+    host calls `Shell::quiet` (covers) and `quiet::trim`: `Renderer::trim` (scratch buffer;
+    shadow images not on screen) and `malloc_trim`. Tours do the same (`trim` command too).
+  - `audio_rest.rs`: with the window open, resting (3 min paused) also trims the allocator;
+    with it closed, any change while nothing plays here (another device's skip, takeover,
+    edit) gives the code pages back 10 s after the last one, as a song start already did.
+- **Measured** (CPU at 100 %, quick build, tours at 1876×1036):
+  - linked tour, three rounds: settles back to **32.5–33 MB anon** after every round and ends
+    there (old: 66–68 MB, never back). Mid-burst it rises (shadow images of the play/pause
+    animation, up to ~20 MB) and comes back 1.5 s after the window goes quiet.
+  - local skips, play/pause, panel toggles (tour C): ~30.4 MB anon at every quiet point
+    (old: up to 92 MB, 74.7 at the end).
+  - window closed, linked (3 rounds of the same steps): rested 3.1–3.2 MB anon every round,
+    2.9 MB at the end; the last 45 s 0 CPU ticks, 10 context switches (the link's pings).
+  - frame cost, old vs new (3 alternating runs, medians): equal or better, e.g. panel show
+    16.6 → 16.2 ms, panel hide 15.0 → 13.7, skips 8.7–9.1 → 8.0–8.4, tab switches equal.
+  - screenshots old vs new identical except what also differs between two runs of the old
+    build (Up next's random top-up, the scrollbar, and a few edge pixels a page slide can
+    leave until the next repaint, 4–40 px in both builds).
+- **Tests**: 100 + 2 ignored (`shadow_images_kept_are_the_ones_on_screen`,
+  `shadow_inside_is_exact`, `fill_images_kept_are_the_ones_worth_keeping`,
+  `trim_lets_go_of_covers_a_changing_picture_no_longer_holds`), clippy and fmt clean.
+
+## 2026-12-15 (evening): the phone's seek bar, fast skips while closed, memory after browsing
+
+The user's report after the afternoon's build: with the window closed and music playing on
+the laptop, one skip from the phone went ~10 → 20 MB and back, but 3–4 very fast skips left it
+at ~25 MB (once 35, then 25); dragging the seek bar on the phone no longer moved the laptop
+(it used to, both ways); and with the window open, Library → Home, scrolling Home and opening
+playlists raised memory that never came down. Checked on the real phone and the real-names
+build this time (sound off on both: the phone's media volume 0, `ZOTIFY_TEST_VOLUME=0`).
+
+- **The phone's seek bar** (Android, `PlaybackQueue.seekTo`, `PlayerConnection.seekTo`): the
+  laptop was fine (a fake phone on the link seeked all four ways); the real phone never sent
+  anything. `ZOTIFY_TRACE_LINK=1` showed no message, and `dumpsys media_session` showed why:
+  a follower's player never loads its song, so the session doesn't offer
+  `COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM` and Media3 drops a controller's `seekTo` before it
+  reaches the player (and `QueueSync`). The seek bar now goes to the queue's player directly
+  (`PlayerConnection.seekTo` → `PlaybackQueue.seekTo`), so a follower's seek reaches the
+  playing device as next/previous already did.
+- **Fast skips while closed** (`playback/native/player.rs`): the kept-audio ring was emptied
+  by shrinking it to nothing on every new song (`reset`), then grew again by doubling: six
+  reallocations of up to 1.55 MB a song, a few MB of free heap after a fast burst that
+  `malloc_trim` could not always return (it was freed after the last trim). `reset` keeps the
+  capacity; `release` (stopping) frees it.
+- **Closed and playing, late work** (`audio_rest.rs`): what finished after a release (sharing,
+  cover files, a late library call) stayed until the next song change: right after closing the
+  window it sat at 33–35 MB for the rest of the song. A watchdog runs only while the window is
+  closed and music plays here: every 10 s it reads `RssAnon` (`system::memory::anon_kb`) and
+  releases again (`Scope::Lasting`) if it grew ≥ 1 MB since the last release. Nothing runs
+  paused, resting or with the window open.
+- **Window open, after browsing** (`quiet.rs`, zui `render.rs`, `paint.rs`, `lazy.rs`,
+  `record.rs`, `ui/images.rs`): a second step, **settled**, 10 s after the last busy frame
+  (the quiet step at 1.5 s is unchanged). Then: images of pages you can't go back to go
+  (pages carry their entry id: `Modifier::cached_layer_of`, `CacheSpec::owner`; the
+  navigator's current stack is `zui::render::keep_layers_of`; `Renderer::settle`), pages you
+  can go back to keep only their own image; glow images not on screen go
+  (`paint::trim_fill_images`); list rows kept as images since they faded in are drawn
+  straight again (`lazy::settle_items`, one frame asked for only if there were any); covers
+  not used by the page shown, not held and not lined up by a changing picture go
+  (`Images::begin_build` marks each build, `Images::settle`; they come back from the disk
+  cache in a few ms, shown without a fade). Doing this at the quiet step instead made a quick
+  Library → Home repaint the whole page (a 16.7 ms frame vs 6.9) and the scroll right after
+  cost more: measured, so moved to the settled step; quick navigation keeps everything.
+  Also fixed in `QuietTrim`: a busy frame while the timer slept toward the settled step
+  waited for it instead of getting its own quiet step 1.5 s later.
+- **Measured, real phone, installed build** (CPU at 100 %; laptop offscreen tour with the
+  real names so the phone links; phone taps through its UI, Zotify in front checked first):
+  - window open, playing: 34 MB anon; 4 fast phone skips: 62 MB mid-animation, **34.6 MB
+    10 s later**; Library → Home → scroll → playlist → Library → Home: 54 MB at +3 s,
+    **33.2 MB at +15 s** (fresh Home 30–32 MB; before: 57 MB, never back).
+  - window closed while playing: **14.7 MB RSS 6 s after closing** (before: 33–35 MB for
+    the rest of the song); 4 fast phone skips: 15.8 → **14.7 MB** and stays (before: 25–35);
+    13 skips over 2 minutes: 14.6–18 MB, settling at ~15 MB.
+  - closed + paused, fresh start: 0 CPU ticks in 60 s, 12 context switches (the link's pings:
+    the phone app was open), 4.9 MB anon / 11 MB RSS.
+  - seek, both ways through both UIs (laptop's seek line clicked in the tour, the phone's card
+    seek bar tapped): laptop plays: laptop → 50 % gives laptop 88.0 s / phone 88 s; phone →
+    25 %: 44.7 / 45; the phone plays: laptop → 75 %: 127.7 / 128; phone → 10 %: 16.4 / 17;
+    both paused: laptop → 60 %: 101.9 / 102; phone → 30 %: 50.8 / 51.
+  - takeover (phone Play while the laptop plays): the phone plays and the laptop pauses,
+    also right after a phone seek (2 of 2). Once (1 of 3) the phone stopped 1.1 s after taking
+    over (its own pause, sent over the link); it didn't happen in the two retries.
+  - a like and an unlike on the phone filled and emptied the laptop's heart.
+  - frame cost, old vs new (alternating runs, medians, quick build): the same for quick
+    navigation (→ Library 5.0 / 4.8 ms, → Home 4.5 / 4.4, playlist 6.7 / 6.6, scroll noise
+    3.7–6.3 both); after 10 s still, the first tab switch repaints the page it let go (its
+    longest frame 7.5–11.8 → 13.4–17.0 ms, averages 4.6–5.1 → 5.0–5.4).
+  - screenshots: rows from their images vs drawn straight, before vs after settling (Home,
+    scrolled Home, a playlist): identical.
+- `ZOTIFY_TRACE_LINK=1` (kept): every link message in and out on stderr (the handshake too),
+  songs and ids replaced by their counts.
+- **Tests**: 103 + 2 ignored (new: `settle_keeps_only_pages_you_can_go_back_to`,
+  `settle_keeps_the_covers_of_the_page_shown`, `reads_status_fields`; extended:
+  `fill_images_kept_are_the_ones_worth_keeping`, the kept ring's), clippy and fmt clean.
+- Side effects: the shared queue is now a 500-song library shuffle started from the phone
+  during the tests (not the user's earlier queue); test songs played silently on both devices,
+  a few past 30 s (a few play counts).
