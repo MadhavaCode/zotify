@@ -560,6 +560,19 @@ class PlaybackQueue(
     fun otherDevicePlays(): Boolean = player?.isPlaying != true && sync.otherDevicePlays()
 
     /**
+     * Jumps to [positionMs] in the current song (the in-app seek bar). Straight to the player,
+     * not through the media session: while this phone follows another device its song isn't
+     * loaded, and the session offers no seeking for a song that never loaded, so it would drop
+     * the seek. The player takes it either way and reports it ([onPositionDiscontinuity]), and
+     * a follower's seek then happens on the device that plays.
+     */
+    fun seekTo(positionMs: Long) {
+        val player = player ?: return
+        if (player.mediaItemCount == 0 || player.currentMediaItemIndex == C.INDEX_UNSET) return
+        player.seekTo(positionMs.coerceAtLeast(0L))
+    }
+
+    /**
      * "Previous": back to the song that played before this one, retracing exactly what you
      * heard, with shuffle on or off. Next then brings you back to where you were.
      * With nothing played before (a fresh queue), it goes to the song before in the list,

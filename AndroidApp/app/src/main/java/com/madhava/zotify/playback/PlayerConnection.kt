@@ -135,8 +135,8 @@ class PlayerConnection(private val context: Context, private val queue: Playback
     /** Back to the song that played before this one; see [PlaybackQueue.skipToPrevious]. */
     fun skipToPrevious() = withController { queue.skipToPrevious(play = true) }
 
-    /** Jumps to [positionMs] in the current song. */
-    fun seekTo(positionMs: Long) = withController { player -> player.seekTo(positionMs.coerceAtLeast(0L)) }
+    /** Jumps to [positionMs] in the current song; see [PlaybackQueue.seekTo]. */
+    fun seekTo(positionMs: Long) = withController { queue.seekTo(positionMs) }
 
     /** Stops playback, empties the queue and forgets the saved one (used when signing out). */
     fun stopAndClear() = queue.clear()
