@@ -53,6 +53,9 @@ pub enum Icon {
     SkipPrevious,
     Visibility,
     VisibilityOff,
+    VolumeDown,
+    VolumeOff,
+    VolumeUp,
 }
 
 impl Icon {
@@ -95,6 +98,9 @@ impl Icon {
             Icon::SkipPrevious => include_str!("../../../assets/drawable/ic_skip_previous.xml"),
             Icon::Visibility => include_str!("../../../assets/drawable/ic_visibility.xml"),
             Icon::VisibilityOff => include_str!("../../../assets/drawable/ic_visibility_off.xml"),
+            Icon::VolumeDown => include_str!("../../../assets/drawable/ic_volume_down.xml"),
+            Icon::VolumeOff => include_str!("../../../assets/drawable/ic_volume_off.xml"),
+            Icon::VolumeUp => include_str!("../../../assets/drawable/ic_volume_up.xml"),
         }
     }
 

@@ -14,6 +14,7 @@ use zotify_core::dirs;
 use zotify_core::playback::mpv::AudioEngine;
 use zotify_core::playback::queue::PlaybackQueue;
 use zotify_core::playback::store::QueueStore;
+use zotify_core::playback::volume::Volume;
 use zotify_core::sync::queue_sync::QueueSync;
 
 use crate::system::cover_files::CoverFiles;
@@ -29,6 +30,8 @@ pub struct App {
     pub playlists: Rc<PlaylistEditor>,
     pub favorites: Rc<Favorites>,
     pub engine: Rc<AudioEngine>,
+    /// Zotify's own volume, under the system's.
+    pub volume: Rc<Volume>,
     pub sync: Rc<QueueSync>,
     pub queue: Rc<PlaybackQueue>,
     pub images: Rc<Images>,
@@ -54,6 +57,7 @@ impl App {
         let favorites = Favorites::new(repository.clone());
         let test_volume = std::env::var("ZOTIFY_TEST_VOLUME").ok().and_then(|v| v.parse::<i32>().ok()).map(|v| v.clamp(0, 100));
         let engine = AudioEngine::new(test_volume);
+        let volume = Volume::new(engine.clone(), dirs::state());
         let (enabled, port) = sync_settings();
         let sync = QueueSync::new(repository.clone(), api::CLIENT_NAME, dirs::state(), credentials.clone(), true, port, enabled, |line| {
             println!("Shared playback: {line}")
@@ -68,7 +72,7 @@ impl App {
         let images = Images::new(agent.clone(), credentials.clone());
         let accents = Accents::new(images.clone());
         let cover_files = CoverFiles::new(agent, credentials);
-        let app = Rc::new(App { session, repository, playlists, favorites, engine, sync, queue, images, accents, cover_files });
+        let app = Rc::new(App { session, repository, playlists, favorites, engine, volume, sync, queue, images, accents, cover_files });
         // The link's sockets check other devices against the login: keep their key current, so
         // after signing out nothing links (DeviceLink.kt reads the login for each connection).
         let link_sync = app.sync.clone();

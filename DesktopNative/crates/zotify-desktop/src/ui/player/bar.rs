@@ -1,11 +1,13 @@
 //! The player along the bottom of the window (PlayerBar.kt): what's playing (with its heart) on
-//! the left, previous / play / next and the seek line in the middle, and the Now playing
-//! panel's switch on the right. No volume: the system's volume keys already do that.
+//! the left, previous / play / next and the seek line in the middle, and on the right Zotify's
+//! own volume (under the system's, which the volume keys change) and the Now playing panel's
+//! switch.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use zotify_core::playback::state::PlayerState;
+use zotify_core::playback::volume::VolumeLevel;
 use zrt::rt;
 use zui::Color;
 use zui::anim::{Anim, Spec};
@@ -40,6 +42,10 @@ pub struct BarActions {
     pub seek: Rc<dyn Fn(i64)>,
     pub toggle_panel: Rc<dyn Fn()>,
     pub open_song: Rc<dyn Fn()>,
+    /// Makes what's heard (0–1) the first value; the second is the level to keep for unmuting
+    /// if that's all the way down.
+    pub set_volume: Rc<dyn Fn(f32, f32)>,
+    pub toggle_mute: Rc<dyn Fn()>,
 }
 
 /// The cover's light: its centre (from the bar's left edge; the cover's middle) and reach.
@@ -54,7 +60,17 @@ pub fn corner_glow(glow: Color, amount: f32, center: Point, reach: f32) -> Brush
 }
 
 #[track_caller]
-pub fn player_bar(ui: &mut Ui, images: &Rc<Images>, state: &PlayerState, liked: bool, panel_open: bool, actions: &BarActions, modifier: Modifier) {
+#[allow(clippy::too_many_arguments)]
+pub fn player_bar(
+    ui: &mut Ui,
+    images: &Rc<Images>,
+    state: &PlayerState,
+    liked: bool,
+    panel_open: bool,
+    volume: VolumeLevel,
+    actions: &BarActions,
+    modifier: Modifier,
+) {
     let Some(song) = state.now_playing.clone() else {
         return;
     };
@@ -129,8 +145,9 @@ pub fn player_bar(ui: &mut Ui, images: &Rc<Images>, state: &PlayerState, liked: 
             seek_line(ui, state, actions.seek.clone());
         });
 
-        // The Now playing panel's switch, lit while it's open.
-        ui.row(Modifier::new().weight(1.0), Arrangement::End, Align::TOP_START, |ui| {
+        // Zotify's volume, then the Now playing panel's switch, lit while it's open.
+        ui.row(Modifier::new().weight(1.0), Arrangement::End, Align::CENTER, |ui| {
+            volume_control(ui, volume, actions.set_volume.clone(), actions.toggle_mute.clone());
             let lit = ui.animate_float(if panel_open { 1.0 } else { 0.0 }, motion::fade_in(180, 0));
             let toggle = actions.toggle_panel.clone();
             let tint = lerp(colors::TEXT_SECONDARY, accent(ui), lit);
@@ -370,6 +387,135 @@ fn seek_line(ui: &mut Ui, state: &PlayerState, on_seek: Rc<dyn Fn(i64)>) {
         ui.leaf(m);
         time_text(ui, &format_duration((duration / 1000) as i32), TextAlign::Start);
     });
+}
+
+/// How far one notch of the wheel moves the volume.
+const VOLUME_STEP: f32 = 0.05;
+
+/// Zotify's own volume: the speaker (a click mutes, or brings the level back) and a short line
+/// drawn like the seek line; click or drag along it. The wheel over either turns it up or down.
+/// A click or a notch glides the fill to its new place; a drag follows the pointer.
+#[track_caller]
+fn volume_control(ui: &mut Ui, volume: VolumeLevel, set: Rc<dyn Fn(f32, f32)>, toggle_mute: Rc<dyn Fn()>) {
+    let heard = volume.heard();
+    // Where a drag started (its level is kept for unmuting if it ends all the way down).
+    let dragging = ui.state(|| None::<f32>);
+    let hovered = ui.state(|| false);
+    let hover_cell = ui.remember(|| Cell::new(false));
+    // How far the fill is still behind (or ahead of) the volume, eased away to nothing.
+    let glide: Rc<Anim> = ui.remember(|| Anim::new(0.0));
+    let lift = ui.animate_float(if hovered.get() || dragging.get().is_some() { 1.0 } else { 0.0 }, motion::fade_in(140, 0));
+    let glide_to = {
+        let g = glide.clone();
+        move |from: f32, to: f32| {
+            g.snap_to((from + g.value() - to).clamp(-1.0, 1.0));
+            let g = g.clone();
+            rt::spawn(async move {
+                g.animate_to(0.0, Spec::spring_t(1.0, 700.0, 0.0005)).await;
+            });
+        }
+    };
+    // The wheel: a notch is a step; a touchpad moves it smoothly.
+    let wheel = {
+        let (set, glide_to) = (set.clone(), glide_to.clone());
+        move |e: &mut zui::input::PointerEvent| {
+            if e.kind != PointerKind::Scroll || e.consumed || !e.inside {
+                return;
+            }
+            let delta = if e.precise { -e.scroll.1 * 0.004 } else { -e.scroll.1 * VOLUME_STEP };
+            if delta == 0.0 {
+                return;
+            }
+            let to = (heard + delta).clamp(0.0, 1.0);
+            if !e.precise {
+                glide_to(heard, to);
+            }
+            set(to, volume.level);
+            e.consume();
+        }
+    };
+
+    let icon = if heard <= 0.0 {
+        Icon::VolumeOff
+    } else if heard < 0.5 {
+        Icon::VolumeDown
+    } else {
+        Icon::VolumeUp
+    };
+    let label = if heard <= 0.0 { "Unmute" } else { "Mute" };
+    let w = wheel.clone();
+    let mute_glide = glide_to.clone();
+    let level = volume.level;
+    icon_circle_button(
+        ui,
+        IconButton::new(icon).size(36.0, 20.0).tint(colors::TEXT_SECONDARY),
+        Modifier::new().tag(label).pointer_input(move |e| w(e)),
+        move || {
+            // The fill runs down to nothing, or back up to the level from before.
+            mute_glide(heard, if heard <= 0.0 { level } else { 0.0 });
+            toggle_mute();
+        },
+    );
+
+    let accent = accent(ui);
+    let scale = ui.scale();
+    let h = hovered.clone();
+    let drag = dragging.clone();
+    let drag_draw = dragging.clone();
+    let g_draw = glide.clone();
+    let m = Modifier::new()
+        // Fits beside the panel's switch even in the narrowest window (720 dp).
+        .width(112.0)
+        .height(18.0)
+        .padding_h(8.0)
+        .tag("Volume")
+        .hoverable(&hover_cell, move |on| h.set(on))
+        .cursor(Cursor::Hand)
+        .pointer_input(move |e| {
+            let width = e.size.0;
+            let fraction = |x: f32| (x / width).clamp(0.0, 1.0);
+            match e.kind {
+                PointerKind::Press if e.button == Some(Button::Primary) && !e.consumed && e.inside => {
+                    if width <= 0.0 {
+                        return;
+                    }
+                    let to = fraction(e.position.x);
+                    glide_to(heard, to);
+                    drag.set(Some(volume.level));
+                    set(to, volume.level);
+                    e.consume();
+                }
+                PointerKind::Move => {
+                    if let Some(from) = drag.get() {
+                        set(fraction(e.position.x), from);
+                        e.consume();
+                    }
+                }
+                PointerKind::Release if drag.get().is_some() && e.button == Some(Button::Primary) => {
+                    drag.set(None);
+                    e.consume();
+                }
+                PointerKind::Cancel => drag.set(None),
+                PointerKind::Scroll => wheel(e),
+                _ => {}
+            }
+        })
+        .draw_behind(move |d| {
+            let (w, hgt) = d.size;
+            let track = (3.0 + 2.0 * lift) * scale;
+            let top = (hgt - track) / 2.0;
+            d.round_rect(Color::WHITE.with_alpha(0.16), Rect::new(0.0, top, w, track), track / 2.0);
+            let fraction = (heard + g_draw.value()).clamp(0.0, 1.0);
+            let filled = (w * fraction).round();
+            if filled > 0.0 {
+                let lit = if drag_draw.get().is_some() { 1.0 } else { lift };
+                d.round_rect(lerp(colors::TEXT_PRIMARY, accent, lit), Rect::new(0.0, top, filled, track), track / 2.0);
+            }
+            if lift > 0.0 {
+                d.circle(colors::TEXT_PRIMARY, Point::new(filled, hgt / 2.0), 6.0 * scale * lift);
+            }
+        });
+    ui.leaf(m);
 }
 
 #[track_caller]

@@ -93,6 +93,7 @@ impl Shell for ZotifyShell {
         let app = self.app.clone();
         let steps = async move {
             app.queue.pause();
+            app.volume.save_now();
             app.queue.save_now().await;
             app.sync.finish(2_000).await;
             app.engine.release();
@@ -150,8 +151,15 @@ fn connect_playback(app: &Rc<App>, mpris: Option<&Rc<Mpris>>, handle: Option<&Ho
             Command::Previous => queue.skip_to_previous(false),
             Command::SeekTo(ms) => queue.seek_to(ms),
             Command::SetShuffle(enabled) => queue.set_shuffle(enabled, 0),
+            Command::SetVolume(heard) => a.volume.set(heard as f32, a.volume.get().level),
         }
     });
+    // Zotify's own volume, for the desktop's media widgets.
+    let m = mpris.clone();
+    // In whole percent, so a drag sends a few dozen changes, not one per pixel.
+    let tell = move |v: &zotify_core::playback::volume::VolumeLevel| m.set_volume((v.heard() as f64 * 100.0).round() / 100.0);
+    tell(&app.volume.get());
+    app.volume.state.subscribe(tell);
     // Every change of the player, and the cover of each new song (saved as a file).
     let cover_job: Rc<RefCell<Option<(Option<String>, Job)>>> = Rc::new(RefCell::new(None));
     let follow = {

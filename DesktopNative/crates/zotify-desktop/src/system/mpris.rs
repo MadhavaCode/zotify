@@ -44,6 +44,8 @@ pub enum Command {
     Previous,
     SeekTo(i64),
     SetShuffle(bool),
+    /// Zotify's own volume, 0–1.
+    SetVolume(f64),
 }
 
 /// The player as the D-Bus thread sees it.
@@ -101,10 +103,12 @@ struct Props {
     art: Option<String>,
     has_song: bool,
     can_seek: bool,
+    /// Zotify's own volume as heard, 0–1.
+    volume: f64,
 }
 
 impl Props {
-    fn of(s: &Snapshot, cover: &Option<(String, String)>) -> Props {
+    fn of(s: &Snapshot, cover: &Option<(String, String)>, volume: f64) -> Props {
         let status = match &s.song_id {
             None => "Stopped",
             Some(_) if s.play_when_ready && !s.error => "Playing",
@@ -124,6 +128,7 @@ impl Props {
             art,
             has_song: s.song_id.is_some(),
             can_seek: s.song_id.is_some() && s.duration_ms > 0,
+            volume,
         }
     }
 
@@ -159,9 +164,11 @@ impl Props {
             c.insert("Rate", Variant::from(1.0f64));
             c.insert("MinimumRate", Variant::from(1.0f64));
             c.insert("MaximumRate", Variant::from(1.0f64));
-            c.insert("Volume", Variant::from(1.0f64));
             c.insert("CanPlay", Variant::from(true));
             c.insert("CanControl", Variant::from(true));
+        }
+        if first || b.volume != self.volume {
+            c.insert("Volume", Variant::from(self.volume));
         }
         if first || b.shuffle != self.shuffle {
             c.insert("Shuffle", Variant::from(self.shuffle));
@@ -191,12 +198,14 @@ fn track_path(song_id: &str) -> String {
 struct Shared {
     snapshot: Snapshot,
     cover: Option<(String, String)>,
+    volume: f64,
     announced: Option<Props>,
 }
 
 enum Update {
     State(Snapshot),
     Cover(String, Option<String>),
+    Volume(f64),
     Close,
 }
 
@@ -297,7 +306,7 @@ impl Player {
         self.shared.lock().map(|s| s.snapshot.clone()).unwrap_or_default()
     }
     fn props(&self) -> Props {
-        self.shared.lock().map(|s| Props::of(&s.snapshot, &s.cover)).unwrap_or_else(|_| Props::of(&Snapshot::default(), &None))
+        self.shared.lock().map(|s| Props::of(&s.snapshot, &s.cover, s.volume)).unwrap_or_else(|_| Props::of(&Snapshot::default(), &None, 1.0))
     }
 }
 
@@ -389,13 +398,17 @@ impl Player {
     fn maximum_rate(&self) -> f64 {
         1.0
     }
-    /// Volume is the system's (its keys and sliders already work); Zotify's stays at 100 %.
+    /// Zotify's own volume (the player bar's slider), under the system's.
     #[zbus(property)]
     fn volume(&self) -> f64 {
-        1.0
+        self.props().volume
     }
     #[zbus(property)]
-    fn set_volume(&self, _volume: f64) {}
+    fn set_volume(&self, volume: f64) {
+        if volume.is_finite() {
+            send(&self.main, Command::SetVolume(volume.clamp(0.0, 1.0)));
+        }
+    }
     #[zbus(property)]
     fn metadata(&self) -> HashMap<String, Variant<'static>> {
         self.props().metadata()
@@ -449,7 +462,7 @@ pub enum Claim {
 /// answer (the window can open meanwhile).
 pub fn claim() -> ClaimPending {
     let (tx, rx) = mpsc::channel::<Result<(), Option<String>>>();
-    let shared = Arc::new(Mutex::new(Shared { snapshot: Snapshot::default(), cover: None, announced: None }));
+    let shared = Arc::new(Mutex::new(Shared { snapshot: Snapshot::default(), cover: None, volume: 1.0, announced: None }));
     let queue = Arc::new(Queue::default());
     let (s, q) = (shared.clone(), queue.clone());
     let main = rt::main_handle();
@@ -545,6 +558,12 @@ fn run(main: MainHandle, shared: Arc<Mutex<Shared>>, queue: Arc<Queue>, tx: mpsc
                         }
                         announce = true;
                     }
+                    Update::Volume(volume) => {
+                        if let Ok(mut s) = shared.lock() {
+                            s.volume = volume;
+                        }
+                        announce = true;
+                    }
                     Update::State(next) => {
                         if let Ok(mut s) = shared.lock() {
                             // A jump in position (a seek, not just time passing) is announced too.
@@ -564,7 +583,7 @@ fn run(main: MainHandle, shared: Arc<Mutex<Shared>>, queue: Arc<Queue>, tx: mpsc
             if announce {
                 let changes = match shared.lock() {
                     Ok(mut s) => {
-                        let props = Props::of(&s.snapshot, &s.cover);
+                        let props = Props::of(&s.snapshot, &s.cover, s.volume);
                         let changes = props.changes(s.announced.as_ref());
                         s.announced = Some(props);
                         changes
@@ -621,6 +640,11 @@ impl Mpris {
     /// The player changed: tells the desktop what's different.
     pub fn update(&self, state: &PlayerState) {
         self.queue.push(Update::State(Snapshot::of(state)));
+    }
+
+    /// Zotify's own volume changed (0–1, as heard).
+    pub fn set_volume(&self, volume: f64) {
+        self.queue.push(Update::Volume(volume));
     }
 
     /// The current song's cover is saved at [path] (a local file).
@@ -767,13 +791,18 @@ mod tests {
     fn only_changes_are_announced() {
         let mut s =
             Snapshot { song_id: Some("a".into()), title: "T".into(), artist: "A".into(), play_when_ready: true, duration_ms: 1000, ..Default::default() };
-        let first = Props::of(&s, &None);
+        let first = Props::of(&s, &None, 1.0);
         // Mpris.kt playerProperties: 14 properties.
         assert_eq!(first.changes(None).len(), 14);
         s.play_when_ready = false;
-        let second = Props::of(&s, &None);
+        let second = Props::of(&s, &None, 1.0);
         let c = second.changes(Some(&first));
         assert_eq!(c.len(), 1);
         assert!(c.contains_key("PlaybackStatus"));
+        // Zotify's own volume, when it changes.
+        let third = Props::of(&s, &None, 0.5);
+        let c = third.changes(Some(&second));
+        assert_eq!(c.len(), 1);
+        assert!(c.contains_key("Volume"));
     }
 }

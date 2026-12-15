@@ -220,8 +220,11 @@ thread_local! {
 }
 
 pub struct AudioEngine {
-    /// Fixed volume (0–100) for silent testing; None leaves mpv at full volume (use the system's).
+    /// Fixed volume (0–100) for silent testing: then [set_volume] changes nothing.
     test_volume: Option<i32>,
+    /// Zotify's own volume (0–100, mpv's scale, which it hears as cubic: half way sounds about
+    /// half as loud), under the system's.
+    volume: Cell<f64>,
     main: MainHandle,
     listener: RefCell<Option<Weak<dyn Listener>>>,
     lib: RefCell<Option<Arc<Lib>>>,
@@ -241,6 +244,7 @@ impl AudioEngine {
     pub fn new(test_volume: Option<i32>) -> Rc<Self> {
         let engine = Rc::new(AudioEngine {
             test_volume,
+            volume: Cell::new(100.0),
             main: rt::main_handle(),
             listener: RefCell::new(None),
             lib: RefCell::new(None),
@@ -262,6 +266,21 @@ impl AudioEngine {
 
     fn listener(&self) -> Option<Rc<dyn Listener>> {
         self.listener.borrow().as_ref().and_then(Weak::upgrade)
+    }
+
+    /// Sets Zotify's own volume (0–100), at once if mpv is running, else when it starts.
+    pub fn set_volume(&self, percent: f64) {
+        if self.test_volume.is_some() {
+            return;
+        }
+        let percent = percent.clamp(0.0, 100.0);
+        if percent == self.volume.get() {
+            return;
+        }
+        self.volume.set(percent);
+        if let (Some(ctx), Some(lib)) = (self.handle.get(), self.lib()) {
+            set_property(&lib, ctx, "volume", &format!("{percent:.2}"));
+        }
     }
 
     pub fn current_key(&self) -> i64 {
@@ -444,7 +463,10 @@ impl AudioEngine {
             return Err("libmpv couldn't start".into());
         }
         let ctx = Ctx(handle);
-        let volume = self.test_volume.unwrap_or(100).to_string();
+        let volume = match self.test_volume {
+            Some(fixed) => fixed.to_string(),
+            None => format!("{:.2}", self.volume.get()),
+        };
         let options: [(&str, &str); 20] = [
             // Ignore your own mpv settings and scripts: Zotify only plays audio, its own way.
             ("config", "no"),

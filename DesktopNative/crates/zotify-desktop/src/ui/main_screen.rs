@@ -330,6 +330,7 @@ pub fn main_screen(ui: &mut Ui, app: &Rc<App>, credentials: &Credentials, on_qui
                     let q = app.queue.clone();
                     let (q1, q2, q3, q4) = (q.clone(), q.clone(), q.clone(), q.clone());
                     let (v1, v2) = (vm.clone(), vm.clone());
+                    let (vol1, vol2) = (app.volume.clone(), app.volume.clone());
                     let actions = BarActions {
                         toggle_like: toggle_like.clone(),
                         play_pause: Rc::new(move || q1.toggle_play_pause()),
@@ -338,8 +339,10 @@ pub fn main_screen(ui: &mut Ui, app: &Rc<App>, credentials: &Credentials, on_qui
                         seek: Rc::new(move |ms| q4.seek_to(ms.max(0))),
                         toggle_panel: Rc::new(move || v1.panel_toggle(docked, !panel_open)),
                         open_song: Rc::new(move || v2.panel_toggle(docked, true)),
+                        set_volume: Rc::new(move |heard, restore| vol1.set(heard, restore)),
+                        toggle_mute: Rc::new(move || vol2.toggle_mute()),
                     };
-                    player_bar(ui, &app.images, &player, liked, panel_open, &actions, Modifier::new());
+                    player_bar(ui, &app.images, &player, liked, panel_open, app.volume.get(), &actions, Modifier::new());
                 });
             });
 
