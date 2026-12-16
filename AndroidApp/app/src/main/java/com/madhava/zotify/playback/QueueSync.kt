@@ -1,6 +1,7 @@
 package com.madhava.zotify.playback
 
-// The same file is in AndroidApp and DesktopApp: keep the two copies identical.
+// The desktop app's Rust port (DesktopNative/crates/zotify-core/src/sync/) speaks the same
+// messages and notes: keep the two compatible.
 
 import com.madhava.zotify.data.AppErrorException
 import com.madhava.zotify.data.Credentials

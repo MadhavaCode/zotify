@@ -675,3 +675,12 @@ build this time (sound off on both: the phone's media volume 0, `ZOTIFY_TEST_VOL
 - Side effects: the shared queue is now a 500-song library shuffle started from the phone
   during the tests (not the user's earlier queue); test songs played silently on both devices,
   a few past 30 s (a few play counts).
+
+## 2026-12-15 (night): the Kotlin desktop app retired
+
+The Rust app is the only desktop app now. `DesktopApp/` (the Compose Desktop app, its `uiTour`
+and `syncTest`) and `rollback.sh` are removed, and `install.sh` no longer leaves room for the
+Kotlin install (its marker and the rollback notes are gone). Gone with it: the 121-check
+`syncTest` harness that drove Kotlin and Rust devices against each other; the Rust
+`sync_device` example stays (driven over stdin, and a tour started with `ZOTIFY_LINK_PORT`
+links to it). Earlier entries above mention the Kotlin app as it was then.

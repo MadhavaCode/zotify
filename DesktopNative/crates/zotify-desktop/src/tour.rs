@@ -1,4 +1,4 @@
-//! Tours (UiTour.kt's command language): the real UI drawn offscreen at a fixed size, driven by
+//! Tours: the real UI drawn offscreen at a fixed size, driven by
 //! a command file, with screenshots saved as PNGs. No window, no input to anything else.
 //!
 //! `zotify-desktop --tour FILE --shots DIR`. Commands, one per line (# starts a comment):
@@ -15,7 +15,7 @@
 //!   drag TEXT DX DY    press on TEXT, move by (DX, DY) dp in steps, release
 //!   dragat X Y DX DY   the same from the point (X, Y) dp
 //!   key NAME           esc, enter, space, tab, f5, left, right, up, down, ctrl+f, ctrl+q,
-//!                      alt+left, backspace (or UiTour.kt's Escape, Space, Enter, F5, CtrlF, AltLeft)
+//!                      alt+left, backspace (or Escape, Space, Enter, F5, CtrlF, AltLeft)
 //!   type TEXT          types TEXT into the focused field
 //!   frames MS          counts frames drawn over MS (ZOTIFY_TOUR_FRAME_MS: time between frames),
 //!                      their CPU time and the pixels painted again
@@ -189,7 +189,7 @@ impl Tour {
     }
 
     fn key(&mut self, name: &str) {
-        // UiTour.kt's names too, so one tour file drives both apps.
+        // The retired Kotlin app's tour names too, so older tour files still run.
         let name = match name {
             "Escape" => "esc",
             "Space" => "space",

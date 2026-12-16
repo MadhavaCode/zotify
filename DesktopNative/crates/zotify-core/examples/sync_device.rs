@@ -1,7 +1,7 @@
-//! A pretend device for the shared-playback harness (DesktopApp's SyncTest.kt, FakeDevice):
-//! a queue and a position with the same rules as the apps, and the real Rust [QueueSync] and
-//! link. The Kotlin harness starts it and drives it over stdin, so the same test sections run
-//! with Kotlin and Rust devices in any pairing (the phone runs the Kotlin side).
+//! A pretend device for testing shared playback: a queue and a position with the same rules as
+//! the apps, and the real [QueueSync] and link, driven over stdin (by hand or by a script). A
+//! tour started with `ZOTIFY_LINK_PORT` links to it, so the app's side can be tested with the
+//! window open but nothing on screen.
 //!
 //! `sync_device LABEL CLIENT_NAME listen|dial DIR [--wrong-password] [--no-server]`
 //! Commands, one per line, fields separated by tabs; one JSON answer line each on stdout

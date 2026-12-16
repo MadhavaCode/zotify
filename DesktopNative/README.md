@@ -1,9 +1,10 @@
 # Zotify for Linux (native)
 
-The desktop side of Zotify, rewritten in Rust: the same look, motion and features as the
-Compose Desktop app in [`../DesktopApp`](../DesktopApp), and the same shared playback with the
-phone, in a single small binary with no Java runtime. It starts in a fraction of a second, sits
-at 0 % CPU when paused, and plays music in the background with a few MB of memory.
+The desktop side of Zotify, in Rust: the phone app's look and motion in a desktop layout, and
+shared playback with the phone, in a single small binary with no runtime. It starts in a
+fraction of a second, sits at 0 % CPU when paused, and plays music in the background with a few
+MB of memory. (It replaced a first desktop app in Compose Desktop, which was ported to it screen
+by screen and then retired.)
 
 Measured on a laptop whose CPU was held at 1.5 GHz (`tools/measure.sh`, and the tour's `frames`
 command for animation cost).
@@ -13,7 +14,7 @@ command for animation cost).
 | | |
 |---|---|
 | 🖥️ **Same app** | Sidebar, Home shelves and search, Library (playlists, artists, albums, genres), album/artist/playlist pages, the Now playing + Up next panel, the player bar, right-click menus, dialogs, the keys (Space, Ctrl+F, F5, Esc / Alt+← / mouse back, Ctrl+Q). Desktop touches: no on-screen back button (the sidebar takes you home), a playlist's menu beside Shuffle. |
-| 🔁 **Shared playback** | Speaks the phone's protocol byte for byte (direct link + server notes): the phone can't tell it from the Kotlin app. |
+| 🔁 **Shared playback** | Speaks the phone's protocol byte for byte (direct link + server notes): the same messages and notes as the phone's own code. |
 | 🎵 **Its own audio player** | Songs (Opus in Ogg and MP3) are fetched into a nameless file, decoded with the system's libopus or libmpg123 and sent straight to the sound server over its own socket (PulseAudio's protocol, which PipeWire speaks), all on one thread that wakes about twice a second while playing. Gapless to the sample, seeks land on the exact sample, and a volume change reaches what's already queued within a few hundredths of a second. libmpv takes over only for a file it can't play. |
 | 🔊 **Its own volume** | A small slider at the right of the player bar, drawn like the seek line: Zotify gets quieter or louder without touching the system's volume. Click or drag it, use the wheel over it, or click the speaker to mute (turning it all the way down mutes too, and unmuting brings back the level from before). Kept for next time; each device has its own. |
 | 🎛️ **Media keys** | MPRIS over D-Bus: `playerctl`, media keys and desktop media widgets control it, with cover art; its Volume is Zotify's own slider. |
@@ -33,13 +34,11 @@ A Cargo workspace of four crates:
   and lazy lists with Compose's measuring rules, springs and tweens, item animations, text
   fields; drawn on the CPU with tiny-skia into a winit + softbuffer window, repainting only the
   rectangles that changed. Text is Geist through cosmic-text.
-- **`zotify-core`**: the Subsonic client (ureq), the play queue, saved login and queue files
-  (readable by the Kotlin app too), the audio player (`playback/native`: fetch, Ogg/Opus and
+- **`zotify-core`**: the Subsonic client (ureq), the play queue, saved login and queue files, the
+  audio player (`playback/native`: fetch, Ogg/Opus and
   MP3 decoding with libopus/libmpg123 loaded at run time, a PulseAudio-protocol client; libmpv
   as the fallback), and shared playback (`QueueSync` + the direct link).
 - **`zotify-desktop`**: the app: screens, the window, MPRIS and the tray item (zbus), Hyprland focus.
-
-The screens are ported from the Kotlin app function by function, so the two read side by side.
 
 ## Build & install
 
@@ -59,20 +58,17 @@ Then:
 ```bash
 ./install.sh          # builds it and installs it for your user (no root)
 zotify-desktop        # or open "Zotify" from your app menu
-./rollback.sh         # puts the Kotlin app back in its place
 ```
 
 It installs as `zotify-desktop` (`~/.local/bin/zotify-desktop`,
-`~/.local/share/zotify-desktop/`), and reads and writes the same login, queue and cover files as
-the Kotlin app, so you can switch between them freely. `./install.sh --next` installs a test
-build under names of its own (`zotify-desktop-next`) that never meets the installed one.
+`~/.local/share/zotify-desktop/`). `./install.sh --next` installs a test build under names of
+its own (`zotify-desktop-next`) that never meets the installed one.
 
 ## Tests
 
 - `cargo test --workspace`: engine, core and app unit tests.
-- `zotify-desktop --tour FILE --shots DIR`: drives the real UI offscreen from a command file (the
-  same language as the Kotlin app's `uiTour`, so one file drives both) and saves screenshots.
-- Shared playback: `../DesktopApp`'s `./gradlew syncTest` runs its 121 checks with either app on
-  either side: build `cargo build --release -p zotify-core --example sync_device`, then set
-  `ZOTIFY_SYNC_DEVICE` to it and `ZOTIFY_SYNCTEST_LAPTOP` / `ZOTIFY_SYNCTEST_PHONE` to `rust` or
-  `kotlin`.
+- `zotify-desktop --tour FILE --shots DIR`: drives the real UI offscreen from a command file and
+  saves screenshots (no window, no input to anything else).
+- Shared playback: `cargo run -p zotify-core --example sync_device` is a pretend device (the real
+  queue rules, `QueueSync` and link, driven over stdin); a tour started with `ZOTIFY_LINK_PORT`
+  links to it.

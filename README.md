@@ -25,10 +25,9 @@ what you're listening to between your phone and your laptop as you go.
 |---|---|
 | 📱 **[AndroidApp/](AndroidApp/)** | The phone app: Jetpack Compose + Media3. Home shelves, library, player card with Up next, offline downloads, a home-screen widget. See its [README](AndroidApp/README.md). |
 | 💻 **[DesktopNative/](DesktopNative/)** | The laptop app, in Rust: the same look in a desktop layout, drawn by a small Compose-like engine, with its own audio player (Opus and MP3, straight to the sound server; libmpv as fallback), media keys over MPRIS and a tray icon while it plays in the background. One small binary, no runtime. See its [README](DesktopNative/README.md). |
-| 🗂️ **[DesktopApp/](DesktopApp/)** | The first laptop app, in Compose Desktop. The Rust app was ported from it screen by screen and replaced it; it stays as the reference, and its tests drive both. See its [README](DesktopApp/README.md). |
 
-The desktop code started as a copy of the phone's, with the same names, so the apps are easy to
-compare side by side.
+The desktop app started as a port of the phone's code, with the same names, so the two are easy
+to compare side by side.
 
 ## Shared playback
 
@@ -44,10 +43,7 @@ second. Likes and playlist changes show up on the other device straight away too
 - The device that isn't playing follows the one that is: same song, same position, and its
   next / previous / Up next edits happen on the playing device.
 
-`DesktopApp/src/test/.../SyncTest.kt` runs two simulated devices against a real server and link
-through 121 checks: takeover, simultaneous edits, restarts, killed apps, dropped links. Either
-side can be the Kotlin code or the Rust code, so the two implementations are checked against
-each other.
+The phone's side is Kotlin and the laptop's is Rust; they speak the same messages and notes.
 
 ## Notes
 
