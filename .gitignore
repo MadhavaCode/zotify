@@ -15,5 +15,3 @@ local.properties
 CLAUDE.md
 CLAUDE.local.md
 .claude/
-# The private plan for the Rust desktop app
-FullChange.txt

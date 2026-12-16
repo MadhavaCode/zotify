@@ -459,7 +459,7 @@ fn main() {
 
     rt::block_on(async move {
         let session = Rc::new(SessionStore::new(""));
-        // The server always gets the real login (as SyncTest's shared repository does); only
+        // The server always gets the real login; only
         // the link sees a wrong one, so this device can't link but still syncs via the server
         // (and never trips the server's failed-login limits).
         let server_session = session.clone();

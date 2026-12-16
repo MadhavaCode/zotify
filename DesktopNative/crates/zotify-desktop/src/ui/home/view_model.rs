@@ -38,12 +38,11 @@ pub struct HomeUiState {
     pub songs_query: String,
     /// First page is loading (shows skeletons).
     pub loading: bool,
-    pub refreshing: bool,
     pub loading_more: bool,
     pub end_reached: bool,
     /// The list couldn't load.
     pub error: Option<AppError>,
-    /// Loading the next page failed; stop auto-loading until a refresh.
+    /// Loading the next page failed; stop auto-loading until the list loads again.
     pub page_failed: bool,
     /// How many songs the whole library has, once the server has said.
     pub library_size: Option<i32>,
@@ -56,7 +55,6 @@ impl Default for HomeUiState {
             songs: Rc::new(Vec::new()),
             songs_query: String::new(),
             loading: true,
-            refreshing: false,
             loading_more: false,
             end_reached: false,
             error: None,
@@ -358,7 +356,7 @@ impl HomeViewModel {
         let s = self.state.get();
         let query = s.query.clone();
         let offset = if reset { 0 } else { s.songs.len() as i32 };
-        if reset && !s.refreshing && s.songs.is_empty() {
+        if reset && s.songs.is_empty() {
             // Nothing on screen yet: show placeholders. Otherwise keep the current list until
             // the new one arrives, so typing in search doesn't make the list flicker.
             self.update(|s| {
@@ -391,7 +389,6 @@ impl HomeViewModel {
                         s.songs = Rc::new(merged);
                         s.songs_query = query;
                         s.loading = false;
-                        s.refreshing = false;
                         s.loading_more = false;
                         s.end_reached = end;
                         s.page_failed = false;
@@ -399,13 +396,11 @@ impl HomeViewModel {
                     });
                 }
                 Err(e) => {
-                    let s = this.state.get();
-                    if reset && (s.songs.is_empty() || !s.refreshing) {
+                    if reset {
                         this.update(|s| {
                             s.songs = Rc::new(Vec::new());
                             s.songs_query = query;
                             s.loading = false;
-                            s.refreshing = false;
                             s.loading_more = false;
                             s.error = Some(e);
                         });
@@ -414,9 +409,8 @@ impl HomeViewModel {
                         (this.show_error)(e);
                         this.update(|s| {
                             s.loading = false;
-                            s.refreshing = false;
                             s.loading_more = false;
-                            s.page_failed = !reset;
+                            s.page_failed = true;
                         });
                     }
                 }

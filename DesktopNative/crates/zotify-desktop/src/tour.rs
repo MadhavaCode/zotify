@@ -487,7 +487,7 @@ pub fn run(file: &Path, shots: &Path) -> i32 {
         match tour.run_line(line) {
             Ok(true) => {}
             Ok(false) => break,
-            // As UiTour.kt does: say what failed and carry on with the rest.
+            // Say what failed and carry on with the rest.
             Err(e) => eprintln!("tour: FAILED line {}: {line}: {e}", n + 1),
         }
     }
