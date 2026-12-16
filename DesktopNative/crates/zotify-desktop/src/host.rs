@@ -65,8 +65,6 @@ pub trait Shell {
     fn still_loading(&mut self) -> bool;
     /// Builds the window's content.
     fn build(&mut self, ui: &mut Ui);
-    /// Keys before anything focused sees them (the window's onPreviewKeyEvent).
-    fn preview_key(&mut self, event: &KeyEvent) -> bool;
     /// Keys nothing focused took (the window's onKeyEvent).
     fn key(&mut self, event: &KeyEvent) -> bool;
     /// The window was opened (true) or closed (false).
@@ -77,8 +75,6 @@ pub trait Shell {
     fn keep_running_without_window(&mut self) -> bool;
     /// Saves everything and stops; the process ends right after.
     fn shut_down(&mut self);
-    /// The pointer pressed the mouse's back button (Back.kt).
-    fn back_button(&mut self);
     /// The window went quiet after a burst of frames: let go of what it no longer shows.
     fn quiet(&mut self);
     /// The window has been quiet a while: let go of what only pages left behind used.
@@ -459,9 +455,6 @@ impl<S: Shell> Host<S> {
     }
 
     fn deliver_key(&mut self, event: KeyEvent) {
-        if self.shell.preview_key(&event) {
-            return;
-        }
         if self.engine.key(&event) {
             return;
         }
@@ -562,9 +555,6 @@ impl<S: Shell> ApplicationHandler<HostEvent> for Host<S> {
                     MouseButton::Forward => Button::Forward,
                     MouseButton::Other(_) => return,
                 };
-                if down && button == Button::Back {
-                    self.shell.back_button();
-                }
                 self.engine.pointer_button(button, down);
             }
             WindowEvent::MouseWheel { delta, .. } => match delta {

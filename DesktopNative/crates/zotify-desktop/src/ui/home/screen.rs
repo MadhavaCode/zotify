@@ -13,7 +13,6 @@ use zui::transition::Change;
 use zui::ui::{LazyConfig, Ui};
 
 use crate::assets::Icon;
-use crate::ui::back::back_handler;
 use crate::ui::components::accent::{accent, vividness};
 use crate::ui::components::buttons::shuffle_button;
 use crate::ui::components::chrome::{SCREEN_GUTTER, ambient_glow, large_title};
@@ -43,10 +42,6 @@ pub struct HomeProps {
     pub on_quit: Rc<dyn Fn()>,
     pub bottom_padding: f32,
     pub scroll_to_top: u32,
-    /// Goes up each time Ctrl+F asks for the search field.
-    pub focus_search: u32,
-    /// Goes up each time F5 asks for a fresh look at the library.
-    pub refresh_requests: u32,
 }
 
 fn shelf_item_animation() -> ItemAnimation {
@@ -70,10 +65,6 @@ pub fn home_screen(ui: &mut Ui, images: &Rc<Images>, vm: &Rc<HomeViewModel>, p: 
         ui.side_effect(move || v.on_query_change(typed));
     }
 
-    // Esc: the first leaves the search field (it keeps the search), the next clears it.
-    let st = vm.search_text.clone();
-    back_handler(ui, !state.query.trim().is_empty(), move || st.clear());
-
     // Back on Home: "Recently played" and "Most played" may have changed.
     let v = vm.clone();
     ui.launched_effect(&(), move || async move { v.refresh_played_shelves() });
@@ -87,25 +78,6 @@ pub fn home_screen(ui: &mut Ui, images: &Rc<Images>, vm: &Rc<HomeViewModel>, p: 
     ui.launched_effect(&("top", top), move || async move {
         if top > 0 {
             ls.animate_scroll_to_item(0);
-        }
-    });
-    let (v, refresh) = (vm.clone(), p.refresh_requests);
-    ui.launched_effect(&("refresh", refresh), move || async move {
-        if refresh > 0 {
-            v.refresh();
-        }
-    });
-    // Ctrl+F: up to the search field, ready to type.
-    let (ls, focus, id) = (list_state.clone(), p.focus_search, vm.search_text.focus_id());
-    ui.launched_effect(&("focus", focus), move || async move {
-        if focus > 0 {
-            // animateScrollToItem suspends until it's there; only then the field takes focus
-            // (otherwise "scrolling puts the cursor away" would take it straight back).
-            ls.animate_scroll_to_item(0);
-            while ls.is_scroll_in_progress() {
-                zui::anim::next_frame().await;
-            }
-            zui::focus(id);
         }
     });
     // Load the next page when the list gets close to the end.

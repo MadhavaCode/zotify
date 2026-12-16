@@ -242,13 +242,9 @@ impl Tour {
         self.pump(FRAME_MS);
     }
 
-    /// As the window does: the app's shortcuts first, then what's focused, then the app again.
+    /// As the window does: what's focused first, then the app.
     fn deliver(&mut self, event: &KeyEvent) {
-        if event.down && event.mods.ctrl && event.key == Key::Char('q') {
-            self.quit.set(true);
-            return;
-        }
-        if ui::main_screen::preview_key(event) || self.engine.key(event) {
+        if self.engine.key(event) {
             return;
         }
         if event.down && event.key == Key::Tab && !event.mods.ctrl && !event.mods.alt {

@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use zui::color::lerp;
-use zui::input::Key;
 use zui::modifier::{Align, Arrangement, Modifier};
 use zui::paint::Shape;
 use zui::textfield::{FieldOptions, TextFieldState};
@@ -49,15 +48,6 @@ pub fn search_field(ui: &mut Ui, state: &Rc<TextFieldState>, placeholder: &str, 
             }
             let mut options = field_options();
             options.on_submit = Some(Rc::new(zui::clear_focus));
-            // Esc leaves the field (the search stays).
-            options.on_preview_key = Some(Rc::new(|e| {
-                if e.key == Key::Escape && e.down {
-                    zui::clear_focus();
-                    true
-                } else {
-                    false
-                }
-            }));
             ui.text_field(&state, &options, Modifier::new().fill_max_width());
         });
         let st = state.clone();

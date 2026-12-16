@@ -131,6 +131,7 @@ impl Navigator {
         self.stack().borrow().last().cloned().unwrap_or_else(|| Entry::new(Route::Home))
     }
     /// How deep the current tab is (1 = its root page).
+    #[cfg(test)]
     pub fn depth(&self) -> usize {
         self.stack().borrow().len()
     }

@@ -138,14 +138,14 @@ fn account_menu(ui: &mut Ui, username: &str, server: &str, on_dismiss: Rc<dyn Fn
             ui.text_line(server, typography::BODY_SMALL, colors::TEXT_SECONDARY, Modifier::new());
         });
         ui.leaf(Modifier::new().padding_v(4.0).fill_max_width().height(1.0).background(colors::HAIRLINE));
-        menu_row(ui, Icon::Logout, "Sign out", on_sign_out, None);
+        menu_row(ui, Icon::Logout, "Sign out", on_sign_out);
         // Closing the window keeps music playing; this stops Zotify altogether.
-        menu_row(ui, Icon::Close, "Quit Zotify", on_quit, Some("Ctrl+Q"));
+        menu_row(ui, Icon::Close, "Quit Zotify", on_quit);
     });
 }
 
 #[track_caller]
-fn menu_row(ui: &mut Ui, icon: Icon, text: &str, on_click: Rc<dyn Fn()>, shortcut: Option<&str>) {
+fn menu_row(ui: &mut Ui, icon: Icon, text: &str, on_click: Rc<dyn Fn()>) {
     let hovered = ui.state(|| false);
     let cell = ui.remember(|| std::cell::Cell::new(false));
     let on = hovered.get();
@@ -158,8 +158,5 @@ fn menu_row(ui: &mut Ui, icon: Icon, text: &str, on_click: Rc<dyn Fn()>, shortcu
         ui.icon(&icon.vector(), colors::TEXT_PRIMARY, Modifier::new().size(20.0));
         ui.spacer(Modifier::new().width(14.0));
         ui.text(text, typography::BODY_LARGE, colors::TEXT_PRIMARY, Modifier::new().weight(1.0));
-        if let Some(s) = shortcut {
-            ui.text(s, typography::BODY_SMALL, colors::TEXT_TERTIARY, Modifier::new());
-        }
     });
 }

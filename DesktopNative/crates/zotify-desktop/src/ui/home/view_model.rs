@@ -233,13 +233,6 @@ impl HomeViewModel {
         self.load(true, 300);
     }
 
-    pub fn refresh(self: &Rc<Self>) {
-        self.update(|s| s.refreshing = true);
-        self.load(true, 0);
-        self.load_shelves(shelves().iter().map(|s| s.kind).collect(), Vec::new());
-        self.load_library_size();
-    }
-
     /// The library's size for Home's subtitle. An extra: if it fails, the subtitle counts
     /// what's loaded.
     fn load_library_size(self: &Rc<Self>) {

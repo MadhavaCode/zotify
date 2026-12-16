@@ -25,7 +25,7 @@ use host::{Host, HostEvent, HostHandle, Shell};
 use system::mpris::{self, Claim, Command, Mpris};
 use zotify_core::data::session_store::SessionState;
 use zrt::rt::{self, Job};
-use zui::input::{Key, KeyEvent};
+use zui::input::KeyEvent;
 use zui::ui::Ui;
 
 /// Quitting never takes longer than this, whatever the server or mpv do.
@@ -50,14 +50,6 @@ impl Shell for ZotifyShell {
     fn build(&mut self, ui: &mut Ui) {
         let handle = self.handle.clone();
         ui::root::zotify_root(ui, &self.app, Rc::new(move || handle.send(HostEvent::Quit)));
-    }
-
-    fn preview_key(&mut self, event: &KeyEvent) -> bool {
-        if event.down && event.mods.ctrl && event.key == Key::Char('q') {
-            self.handle.send(HostEvent::Quit);
-            return true;
-        }
-        ui::main_screen::preview_key(event)
     }
 
     fn key(&mut self, event: &KeyEvent) -> bool {
@@ -115,10 +107,6 @@ impl Shell for ZotifyShell {
         if let Some(m) = &self.mpris {
             m.close();
         }
-    }
-
-    fn back_button(&mut self) {
-        ui::main_screen::back_button();
     }
 }
 
@@ -203,7 +191,7 @@ fn connect_playback(app: &Rc<App>, mpris: Option<&Rc<Mpris>>, handle: Option<&Ho
     app.queue.state.subscribe(follow);
 }
 
-/// SIGTERM and SIGINT quit the same way as Ctrl+Q (saving first). They're blocked here, before
+/// SIGTERM and SIGINT quit the same way as "Quit Zotify" (saving first). They're blocked here, before
 /// any thread starts, so every thread inherits that; one thread waits for them.
 fn block_quit_signals() -> libc::sigset_t {
     // SAFETY: plain libc calls on a set we own; done before any other thread exists.

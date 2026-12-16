@@ -37,8 +37,6 @@ pub struct LibraryProps {
     pub on_sign_out: Rc<dyn Fn()>,
     pub bottom_padding: f32,
     pub scroll_to_top: u32,
-    /// Goes up each time F5 asks for a fresh look.
-    pub refresh_requests: u32,
 }
 
 #[track_caller]
@@ -50,12 +48,6 @@ pub fn library_screen(ui: &mut Ui, images: &Rc<Images>, vm: &Rc<LibraryViewModel
     ui.launched_effect(&("top", top), move || async move {
         if top > 0 {
             g.animate_scroll_to_item(0);
-        }
-    });
-    let (v, refresh) = (vm.clone(), p.refresh_requests);
-    ui.launched_effect(&("refresh", refresh), move || async move {
-        if refresh > 0 {
-            v.refresh(v.section.get());
         }
     });
     // Albums load page by page as you scroll.

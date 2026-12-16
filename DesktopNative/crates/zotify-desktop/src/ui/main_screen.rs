@@ -20,7 +20,7 @@ use zui::transition::{Change, ContentTransform};
 use zui::ui::Ui;
 
 use crate::app::App;
-use crate::ui::back::{BackDispatcher, back_handler};
+use crate::ui::back::BackDispatcher;
 use crate::ui::collection::screen::{CollectionProps, collection_screen};
 use crate::ui::collection::view_model::CollectionViewModel;
 use crate::ui::components::page_light;
@@ -31,7 +31,7 @@ use crate::ui::home::snapshot;
 use crate::ui::home::view_model::HomeViewModel;
 use crate::ui::library::screen::{LibraryProps, library_screen};
 use crate::ui::library::view_model::LibraryViewModel;
-use crate::ui::navigation::{Entry, Move, Navigator, Route, Tab, kept};
+use crate::ui::navigation::{Entry, Move, Navigator, Route, kept};
 use crate::ui::player::bar::{BAR_HEIGHT, BarActions, player_bar};
 use crate::ui::player::panel::{PANEL_WIDTH, now_playing_panel};
 use crate::ui::player::up_next::UpNextActions;
@@ -62,8 +62,6 @@ pub struct MainViewModel {
     // Beside the page (a wide window) it starts open; over the page (a narrow one), closed.
     pub docked_open: StateFlow<bool>,
     pub overlay_open: StateFlow<bool>,
-    pub focus_search: StateFlow<u32>,
-    pub refresh_requests: StateFlow<u32>,
     subscriptions: RefCell<Vec<Subscription>>,
 }
 
@@ -91,8 +89,6 @@ impl MainViewModel {
                 back: Rc::new(BackDispatcher::default()),
                 docked_open: StateFlow::new(true),
                 overlay_open: StateFlow::new(false),
-                focus_search: StateFlow::new(0),
-                refresh_requests: StateFlow::new(0),
                 subscriptions: RefCell::new(Vec::new()),
             }
         });
@@ -185,30 +181,8 @@ fn shortcuts() -> Option<Rc<MainViewModel>> {
     SHORTCUTS.with(|s| s.borrow().as_ref().and_then(Weak::upgrade))
 }
 
-/// Before the focused element sees a key: Ctrl+F, F5.
-pub fn preview_key(event: &KeyEvent) -> bool {
-    let Some(vm) = shortcuts() else { return false };
-    if !event.down {
-        return false;
-    }
-    match event.key {
-        Key::Char('f') if event.mods.ctrl => {
-            if vm.navigator.tab() != Tab::Home || vm.navigator.depth() > 1 {
-                vm.navigator.select(Tab::Home);
-            }
-            vm.focus_search.set(vm.focus_search.get() + 1);
-            true
-        }
-        Key::F5 => {
-            vm.refresh_requests.set(vm.refresh_requests.get() + 1);
-            vm.load_playlists();
-            true
-        }
-        _ => false,
-    }
-}
-
-/// Keys nothing else used: Esc, Alt+←, Space.
+/// Keys nothing else used. The only shortcut is Space (play/pause); Esc closes an open menu or
+/// dialog.
 pub fn key(event: &KeyEvent) -> bool {
     let Some(vm) = shortcuts() else { return false };
     if !event.down {
@@ -216,7 +190,6 @@ pub fn key(event: &KeyEvent) -> bool {
     }
     match event.key {
         Key::Escape => vm.back.back(),
-        Key::Left if event.mods.alt => vm.back.back(),
         Key::Space if !zui::text_input_active() && !event.mods.ctrl && !event.mods.alt => {
             if vm.app.queue.state.with(|s| s.now_playing.is_some()) {
                 vm.app.queue.toggle_play_pause();
@@ -225,11 +198,6 @@ pub fn key(event: &KeyEvent) -> bool {
         }
         _ => false,
     }
-}
-
-/// The mouse's back button.
-pub fn back_button() -> bool {
-    shortcuts().is_some_and(|vm| vm.back.back())
 }
 
 #[track_caller]
@@ -269,12 +237,6 @@ pub fn main_screen(ui: &mut Ui, app: &Rc<App>, credentials: &Credentials, on_qui
     };
 
     ui.provide(vm.back.clone(), |ui| {
-        // Back: an open menu or dialog first, then the page (like the phone's back button).
-        let nav_back = vm.navigator.depth() > 1 || vm.navigator.tab() != Tab::Home;
-        let v = vm.clone();
-        back_handler(ui, nav_back, move || {
-            v.navigator.back();
-        });
         let scale = ui.scale();
         ui.box_with_constraints(Modifier::new().fill_max_size().background(colors::BLACK), Align::TOP_START, |ui, c| {
             let width = c.max_w as f32 / scale;
@@ -282,9 +244,6 @@ pub fn main_screen(ui: &mut Ui, app: &Rc<App>, credentials: &Credentials, on_qui
             // Wide windows keep Now playing beside the page; narrower ones slide it over the page.
             let docked = width >= DOCK_PANEL_FROM;
             let panel_open = if docked { vm.docked_open.get() } else { vm.overlay_open.get() };
-            // Over the page, Esc (or back) closes it first.
-            let v = vm.clone();
-            back_handler(ui, !docked && panel_open && playing, move || v.overlay_open.set(false));
             let panel = |ui: &mut Ui, modifier: Modifier| {
                 now_playing_panel(ui, &app.images, &player, liked, toggle_like.clone(), &app.queue.up_next, &up_next_actions, modifier);
             };
@@ -509,8 +468,6 @@ fn page(
                     on_quit,
                     bottom_padding: PAGE_BOTTOM,
                     scroll_to_top: main.navigator.scroll_to_top(),
-                    focus_search: main.focus_search.get(),
-                    refresh_requests: main.refresh_requests.get(),
                 },
             );
         }
@@ -529,7 +486,6 @@ fn page(
                     on_sign_out: sign_out,
                     bottom_padding: PAGE_BOTTOM,
                     scroll_to_top: main.navigator.scroll_to_top(),
-                    refresh_requests: main.refresh_requests.get(),
                 },
             );
         }

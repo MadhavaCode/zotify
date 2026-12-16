@@ -1,5 +1,5 @@
-//! "Back" on the desktop (Esc, the mouse's back button, Alt+←), handed to whatever is on top:
-//! an open menu or dialog first, then the page (Back.kt).
+//! Esc closes whatever is on top: an open menu or dialog (Back.kt). Pages have no back key:
+//! the sidebar takes you to Home and Library.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
