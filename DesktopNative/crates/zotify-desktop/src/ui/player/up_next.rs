@@ -101,6 +101,20 @@ pub fn up_next_list(ui: &mut Ui, images: &Rc<Images>, up_next: &StateFlow<Rc<Vec
         let r = reorder.clone();
         ui.side_effect(move || r.clear_order());
     }
+    // A list resting at the very top stays there when a song arrives first (Add to queue,
+    // Undo): otherwise it would keep showing the row that was on top, with the new one just
+    // out of sight above it. Scrolled down, it keeps its place.
+    {
+        let first_key = shown.first().map(|e| e.key);
+        let last_first: Rc<Cell<Option<i64>>> = ui.remember(|| Cell::new(first_key));
+        let at_top = list_state.first_visible_index() == 0 && list_state.first_visible_offset() == 0;
+        if last_first.get() != first_key {
+            if at_top && idle && first_key.is_some() {
+                list_state.scroll_to_item(0, 0);
+            }
+            last_first.set(first_key);
+        }
+    }
     {
         let key = (moved.as_ref().map(|m| Rc::as_ptr(m) as usize), idle);
         let r = reorder.clone();

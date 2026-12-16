@@ -612,12 +612,42 @@ impl PlaybackQueue {
         if self.items.borrow().is_empty() {
             return;
         }
-        let position = removed.position.clamp(0, self.up_next.with(|l| l.len()) as i32);
+        self.insert_up_next(removed.item.clone(), removed.position);
+        self.queue_changed();
+    }
+
+    /// "Add to queue": [song] goes to the top of Up next, so it plays after the current song.
+    /// A song already waiting in Up next moves to the top rather than being queued twice. With
+    /// nothing queued at all it simply plays. While another device plays, the change happens
+    /// there (shared like any other Up next edit).
+    pub fn add_to_queue(&self, song: &Song) {
+        if self.items.borrow().is_empty() || self.current_index.get() < 0 {
+            self.play_list(std::slice::from_ref(song), 0, None, None);
+            return;
+        }
+        let waiting = self.up_next.with(|list| list.iter().position(|e| e.song.id == song.id).map(|at| (at, list[at].index)));
+        if let Some((0, _)) = waiting {
+            return;
+        }
+        self.touched.set(true);
+        // Already further down: it leaves its old place and comes in fresh at the top, so the
+        // list shows it arriving there (a moved row would jump in from out of view).
+        if let Some((_, index)) = waiting {
+            self.remove_at(index);
+        }
+        let item = QueueItem { key: self.new_key(), song: song.clone() };
+        self.insert_up_next(item, 0);
+        self.queue_changed();
+    }
+
+    /// Puts [item] into the queue at [position] in Up next (0: right after the current song).
+    fn insert_up_next(&self, item: QueueItem, position: i32) {
+        let position = position.clamp(0, self.up_next.with(|l| l.len()) as i32);
         if !self.shuffle.get() {
             let index = (self.current_index.get() + 1 + position).min(self.items.borrow().len() as i32);
-            self.insert_at(index, removed.item.clone());
+            self.insert_at(index, item);
         } else {
-            self.items.borrow_mut().push(removed.item.clone());
+            self.items.borrow_mut().push(item);
             let added = self.items.borrow().len() as i32 - 1;
             let mut play_order = self.order.borrow().clone();
             let at = play_order.iter().position(|i| *i == self.current_index.get()).map(|p| p as i32).unwrap_or(-1) + 1 + position;
@@ -625,7 +655,6 @@ impl PlaybackQueue {
             play_order.insert(at, added);
             *self.order.borrow_mut() = play_order;
         }
-        self.queue_changed();
     }
 
     // The queue itself

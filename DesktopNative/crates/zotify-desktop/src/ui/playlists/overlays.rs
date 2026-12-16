@@ -33,7 +33,14 @@ use crate::ui::theme::{colors, motion, typography};
 
 /// Shows whichever playlist menu or dialog is open.
 #[track_caller]
-pub fn playlist_overlays(ui: &mut Ui, images: &Rc<Images>, actions: &Rc<PlaylistActions>, is_liked: &dyn Fn(&str) -> bool, on_toggle_like: Rc<dyn Fn(&Song)>) {
+pub fn playlist_overlays(
+    ui: &mut Ui,
+    images: &Rc<Images>,
+    actions: &Rc<PlaylistActions>,
+    is_liked: &dyn Fn(&str) -> bool,
+    on_toggle_like: Rc<dyn Fn(&Song)>,
+    on_add_to_queue: Rc<dyn Fn(&Song)>,
+) {
     let dialog = actions.dialog.get();
     // A menu's action takes effect at once (often opening a dialog or a toast) while the menu
     // fades away, rather than waiting for it.
@@ -50,7 +57,9 @@ pub fn playlist_overlays(ui: &mut Ui, images: &Rc<Images>, actions: &Rc<Playlist
         300.0,
         |ui, m| match m {
             // Liked or not for the menu shown, also the last one while it fades away.
-            PlaylistDialog::SongMenu { song, spot, .. } => song_menu(ui, images, actions, song, spot.clone(), is_liked(&song.id), on_toggle_like.clone()),
+            PlaylistDialog::SongMenu { song, spot, .. } => {
+                song_menu(ui, images, actions, song, spot.clone(), is_liked(&song.id), on_toggle_like.clone(), on_add_to_queue.clone())
+            }
             PlaylistDialog::PlaylistMenu { id, name, .. } => playlist_menu(ui, actions, id, name),
             _ => {}
         },
@@ -143,8 +152,8 @@ fn dialog_content(ui: &mut Ui, dialog: &PlaylistDialog, actions: &Rc<PlaylistAct
     }
 }
 
-/// A song's menu: like or unlike it, remove it from this playlist, or add it to any playlist
-/// (or a new one).
+/// A song's menu: like or unlike it, add it to the top of the queue, remove it from this
+/// playlist, or add it to any playlist (or a new one).
 #[track_caller]
 #[allow(clippy::too_many_arguments)]
 fn song_menu(
@@ -155,6 +164,7 @@ fn song_menu(
     spot: Option<crate::ui::playlists::actions::PlaylistSpot>,
     liked: bool,
     on_toggle_like: Rc<dyn Fn(&Song)>,
+    on_add_to_queue: Rc<dyn Fn(&Song)>,
 ) {
     song_header(ui, images, song);
     divider(ui, Modifier::new().padding_v(4.0));
@@ -168,6 +178,18 @@ fn song_menu(
         Rc::new(move || {
             a.close_menu();
             on_toggle_like(&s);
+        }),
+    );
+    let (a, s) = (actions.clone(), song.clone());
+    action_row(
+        ui,
+        Icon::QueueMusic,
+        "Add to queue",
+        colors::TEXT_PRIMARY,
+        false,
+        Rc::new(move || {
+            a.close_menu();
+            on_add_to_queue(&s);
         }),
     );
     if let Some(spot) = spot.clone() {

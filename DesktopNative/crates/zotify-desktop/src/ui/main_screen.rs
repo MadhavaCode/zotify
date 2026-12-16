@@ -308,6 +308,7 @@ pub fn main_screen(ui: &mut Ui, app: &Rc<App>, credentials: &Credentials, on_qui
             // Above everything.
             let ids = liked_ids.clone();
             let (f, v) = (app.favorites.clone(), vm.clone());
+            let (q, v2) = (app.queue.clone(), vm.clone());
             playlist_overlays(
                 ui,
                 &app.images,
@@ -316,6 +317,10 @@ pub fn main_screen(ui: &mut Ui, app: &Rc<App>, credentials: &Credentials, on_qui
                 Rc::new(move |song| {
                     let liked = f.toggle(&song.id);
                     v.show(ToastMessage::new(if liked { "Added to Liked Songs" } else { "Removed from Liked Songs" }, false));
+                }),
+                Rc::new(move |song| {
+                    q.add_to_queue(song);
+                    v2.show(ToastMessage::new("Added to queue", false));
                 }),
             );
             let v = vm.clone();
